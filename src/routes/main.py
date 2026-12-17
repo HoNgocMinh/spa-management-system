@@ -42,9 +42,9 @@ def login():
 @app.route("/login", methods=['POST'])
 def process_login():
     username = request.form.get('username')
-    password = request.form.get('pwd')
+    password = request.form.get('password')
     
-    user = dao.authenticate(username=username, password=password)
+    user = dao.authenticate(username, password)
     if user:
         login_user(user=user)
     else:
@@ -53,7 +53,7 @@ def process_login():
     if next:
         return redirect(next)
     
-    return redirect('/')
+    return redirect('/admin')
 
 @app.route('/logout')
 def process_logout():

@@ -180,22 +180,15 @@ def create_web_booking(
 
 
 def authenticate(username: str, password: str) -> Optional[TaiKhoan]:
-    """Xác thực tài khoản đang hoạt động theo username và mật khẩu."""
-    account = db.session.scalar(
-        db.select(TaiKhoan).where(TaiKhoan.username == username.strip())
-    )
-    if account and check_password_hash(account.password_hash, password):
-        return account
-    return None
-
+    password = str(hashlib.md5(password.strip().encode('utf-8')).hexdigest())
+    return TaiKhoan.query.filter(TaiKhoan.username==username.strip(), TaiKhoan.password_hash==password).first()
 
 def get_user_by_id(user_id: int):
     """Tìm tài khoản theo ID."""
     return TaiKhoan.query.get(user_id)
 
 def add_user(name, username, password, avatar):
-    password = str(hashlib.md5(password.strip().encode('utf-8')).hexdigest())
-    
+    password = str(hashlib.md5(password.strip().encode('utf-8')).hexdigest())    
     u = TaiKhoan(name=name, username=username, password_hash=password)
     if avatar:
         result = cloudinary.uploader.upload(avatar)
