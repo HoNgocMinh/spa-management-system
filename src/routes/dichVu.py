@@ -1,12 +1,13 @@
 
+import math
 from decimal import Decimal
 from functools import wraps
 
-from flask import jsonify, render_template
+from flask import jsonify, render_template, request
 from sqlalchemy.exc import SQLAlchemyError
 
-from src import app, db
-from src.models.models import Category, DichVu, VaiTro
+from src import app, dao, db
+from src.models import Category, DichVu, VaiTro
 from src.routes.datLich import (
     BookingError, api_error, current_account, positive_id, read_json,
 )
@@ -48,7 +49,7 @@ def dich_vu_hien_thi():
 
 def parse_name(raw):
     if not isinstance(raw, str) or not 1 <= len(raw.strip()) <= 100:
-        raise BookingError("INVALID_NAME", "Tên dịch vụ phải dài 1–100 ký tự.")
+        raise BookingError("INVALID_NAME", "Tên dịch vụ phải dài 1 đến 100 ký tự.")
     return raw.strip()
 
 
@@ -93,7 +94,30 @@ PARSERS = {
 
 @app.route("/dich-vu")
 def trang_dich_vu():
-    return render_template('dichVu.html')
+    kw = (request.args.get("kw") or "").strip()
+    raw_cate = request.args.get("category_id")
+    try:
+        cate_id = int(raw_cate) if raw_cate and int(raw_cate) > 0 else None
+    except ValueError:
+        cate_id = None
+    try:
+        page = max(1, int(request.args.get("page", 1)))
+    except ValueError:
+        page = 1
+
+    page_size = app.config.get("PAGE_SIZE", 20)
+    services = dao.load_services(kw=kw, cate_id=cate_id, page=page)
+    total = dao.count_services(kw=kw, cate_id=cate_id)
+    pages = max(1, math.ceil(total / page_size))
+
+    return render_template(
+        "dichVu.html",
+        services=services,
+        pages=pages,
+        current_page=page,
+        kw=kw,
+        selected_cate_id=cate_id,
+    )
 
 
 @app.get("/api/v1/dich-vu")
@@ -102,7 +126,7 @@ def get_dich_vu():
     return jsonify({"data": [dich_vu_to_dict(dv) for dv in danh_sach]}), 200
 
 
-@app.get("/api/v1/dich-vu/<int:dich_vu_id>")
+@app.route("/api/v1/dich-vu/<int:dich_vu_id>", methods=['POST'])
 def get_chi_tiet_dich_vu(dich_vu_id):
     dich_vu = db.session.scalar(dich_vu_hien_thi().where(DichVu.id == dich_vu_id))
     if dich_vu is None:
@@ -111,7 +135,7 @@ def get_chi_tiet_dich_vu(dich_vu_id):
     return jsonify({"data": dich_vu_to_dict(dich_vu)}), 200
 
 
-@app.post("/api/v1/dich-vu")
+@app.route("/api/v1/dich-vu", methods=['POST'])
 @service_errors
 def tao_dich_vu():
     current_account(VaiTro.QUAN_LY)
@@ -127,7 +151,7 @@ def tao_dich_vu():
     return {"data": result}, 201
 
 
-@app.patch("/api/v1/dich-vu/<int:dich_vu_id>")
+@app.route("/api/v1/dich-vu/<int:dich_vu_id>", methods=['PATCH'])
 @service_errors
 def cap_nhat_dich_vu(dich_vu_id):
     current_account(VaiTro.QUAN_LY)
