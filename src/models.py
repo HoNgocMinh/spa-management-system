@@ -1,5 +1,7 @@
 import enum
+import sys
 from decimal import Decimal
+from pathlib import Path
 
 from src import db, app
 from sqlalchemy import (
@@ -8,6 +10,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import relationship
 from src.spa_time import now_vn
+from flask_login import UserMixin
 
 
 class VaiTro(enum.Enum):
@@ -44,12 +47,13 @@ class NguonDat(enum.Enum):
     TAI_QUAY = "TAI_QUAY"
 
 
-class TaiKhoan(db.Model):
+class TaiKhoan(db.Model, UserMixin):
     id = Column(Integer, primary_key=True, autoincrement=True)
+    name = Column(String(50), nullable=False)
     username = Column(String(50), nullable=False, unique=True)
     password_hash = Column(String(255), nullable=False)
+    avatar = Column(String(255), nullable=True, default="https://res.cloudinary.com/vh5zf7jl/image/upload/v1797433198/download.jpg")
     vai_tro = Column(Enum(VaiTro), nullable=False, default=VaiTro.KHACH_HANG)
-    dang_hoat_dong = Column(Boolean, nullable=False, default=True)
 
     khach_hang = relationship("KhachHang", back_populates="tai_khoan", uselist=False)
     nhan_vien = relationship("NhanVien", back_populates="tai_khoan", uselist=False)
@@ -280,7 +284,7 @@ class QuyDinh(db.Model):
 
     def __repr__(self):
         return f"<QuyDinh(id={self.id}, ty_le_vat={self.ty_le_vat}, gioi_han_khach_ngay_nvien={self.gioi_han_khach_ngay_nvien})>"
-
+    
 if __name__ == "__main__":
     with app.app_context():
         db.create_all()

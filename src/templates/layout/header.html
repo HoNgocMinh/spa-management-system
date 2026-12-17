@@ -1,6 +1,19 @@
- <nav class="navbar navbar-expand-sm bg-dark navbar-dark">
+<style>
+    .spa-navbar .nav-link {
+        color: rgba(255, 255, 255, 0.8);
+        transition: color 0.2s ease;
+    }
+    .spa-navbar .navbar-nav:has(.nav-link:hover) .nav-link:not(:hover) {
+        color: rgba(255, 255, 255, 0.35);
+    }
+    .spa-navbar .nav-link:hover,
+    .spa-navbar .nav-link:focus-visible {
+        color: #ffffff;
+    }
+</style>
+<nav class="navbar navbar-expand-sm bg-dark navbar-dark spa-navbar">
     <div class="container-fluid">
-        <a class="navbar-brand" href="#">Dịch vụ spa</a>
+        <a class="navbar-brand" href="/">Dịch vụ spa</a>
         <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#collapsibleNavbar">
             <span class="navbar-toggler-icon"></span>
         </button>
@@ -10,17 +23,16 @@
                     <a class="nav-link" href="/">Trang chủ</a>
                 </li>
                 <li class="nav-item">
-                    <a class="nav-link text-warning fw-semibold" href="/dich-vu">Dịch vụ</a>
+                    <a class="nav-link" href="/dich-vu">Dịch vụ</a>
                 </li>
                 <li class="nav-item">
-                    <a class="nav-link text-info fw-semibold" href="/dat-lich">Đặt lịch</a>
+                    <a class="nav-link" href="/dat-lich">Đặt lịch</a>
                 </li>
-              <li class="nav-item">
-                    <a class="nav-link text-success" href="/login">Đăng nhập</a>
+                <li class="nav-item">
+                    <a class="nav-link" href="/login">Đăng nhập</a>
                 </li>
-
-              <li class="nav-item">
-                    <a class="nav-link text-danger" href="/register">Đăng ký</a>
+                <li class="nav-item">
+                    <a class="nav-link" href="/register">Đăng ký</a>
                 </li>
             </ul>
             <form method="get" action="/" class="d-flex">
