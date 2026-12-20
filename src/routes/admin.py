@@ -1,4 +1,4 @@
-from flask import redirect, session
+from flask import redirect, session, abort
 from flask_admin import Admin, AdminIndexView, BaseView, expose
 from flask_admin.contrib.sqla import ModelView
 from flask_login import current_user, logout_user
@@ -14,6 +14,15 @@ from src.models import (
 
 
 class MyAdminIndexView(AdminIndexView):
+    def is_accessible(self) -> bool:
+        return current_user.is_authenticated and current_user.vai_tro == VaiTro.ADMIN
+    
+    # Danh cho nguoi chua dang nhap ma muon truy cap vao admin panel
+    def inaccessible_callback(self, name, **kwargs):
+        if not current_user.is_authenticated:
+            return redirect("/login?next=/admin")
+        abort(403)
+    
     @expose("/")
     def index(self):
         return self.render("admin/index.html", stats=dao.count_services_by_category())
@@ -30,20 +39,19 @@ class AuthenticatedBaseView(BaseView):
 
 
 class CategoryView(AdminView):
-    column_list = ["id", "name", "dang_hoat_dong"]
+    column_list = ["id", "name"]
     column_searchable_list = ["name"]
-    column_filters = ["dang_hoat_dong"]
     edit_modal = True
     form_excluded_columns = ["dich_vu"]
 
 
 class DichVuView(AdminView):
-    column_list = ["id", "name", "gia", "thoi_luong", "category_id", "dang_hoat_dong"]
+    column_list = ["id", "name", "gia", "thoi_luong", "category_id"]
     column_searchable_list = ["name"]
     can_export = True
     edit_modal = True
     column_editable_list = ["name"]
-    column_filters = ["name", "gia", "thoi_luong", "dang_hoat_dong"]
+    column_filters = ["name", "gia", "thoi_luong"]
     form_excluded_columns = ["version", "phieu_lich_hen", "phieu_dich_vu", "chi_tiet_hoa_don"]
     form_overrides = {
         "gia": FloatField,
@@ -74,9 +82,8 @@ class KhachHangView(AdminView):
 
 
 class NhanVienView(AdminView):
-    column_list = ["id", "name", "phone", "dang_hoat_dong", "tai_khoan_id"]
+    column_list = ["id", "name", "phone", "tai_khoan_id"]
     column_searchable_list = ["name", "phone"]
-    column_filters = ["dang_hoat_dong"]
     form_excluded_columns = ["phieu_lich_hen", "phieu_dich_vu"]
 
 

@@ -3,6 +3,8 @@ import os
 from flask import Flask
 from flask_sqlalchemy import SQLAlchemy
 from flask_login import LoginManager
+from pathlib import Path
+import cloudinary
 
 app = Flask(__name__)
 app.config["SECRET_KEY"] = "mOFbTKUsDHpIN6HtxKJpNGnGW8rgsolObbLX9x+ITZo="
@@ -11,8 +13,17 @@ app.config["SQLALCHEMY_DATABASE_URI"] = "mysql+mysqlconnector://root:root@localh
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 app.config['PAGE_SIZE'] = 12
 
+BASE_DIR = Path(__file__).resolve().parents[1]
+
+cloudinary.config(
+    cloud_name = "vh5zf7jl",
+    api_key = "591513977569362",
+    api_secret = "IRP6xLoujiF2n2stxpQAjosHr6U"
+)
+
 db = SQLAlchemy(app=app)
 login_manager = LoginManager(app=app)
+login_manager.login_view = "login"
 
 from src import models
 from src.routes import main

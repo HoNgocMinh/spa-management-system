@@ -233,8 +233,8 @@ def get_chi_tiet_hoa_don(hoa_don_id):
     if type(account_id) is not int or account_id <= 0:
         raise BookingError("UNAUTHENTICATED", "Bạn cần đăng nhập.", 401)
     account = db.session.get(TaiKhoan, account_id)
-    if account is None or not account.dang_hoat_dong:
-        raise BookingError("UNAUTHENTICATED", "Tài khoản không hợp lệ hoặc đã khóa.", 401)
+    if account is None:
+        raise BookingError("UNAUTHENTICATED", "Tài khoản không hợp lệ.", 401)
     if account.vai_tro not in (VaiTro.THU_NGAN, VaiTro.KHACH_HANG):
         raise BookingError("FORBIDDEN", "Bạn không có quyền thực hiện thao tác này.", 403)
 

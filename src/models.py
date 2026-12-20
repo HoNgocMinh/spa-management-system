@@ -83,7 +83,6 @@ class NhanVien(db.Model):
     tai_khoan_id = Column(Integer, ForeignKey("tai_khoan.id"), nullable=False, unique=True)
     name = Column(String(100), nullable=False)
     phone = Column(String(20), nullable=True)
-    dang_hoat_dong = Column(Boolean, nullable=False, default=True)
 
     phieu_lich_hen = relationship("PhieuLichHen", back_populates="nhan_vien_thuc_hien")
     phieu_dich_vu = relationship("PhieuDichVu", back_populates="nhan_vien_lap")
@@ -96,7 +95,6 @@ class NhanVien(db.Model):
 class Category(db.Model):
     id = Column(Integer, primary_key=True, autoincrement=True)
     name = Column(String(100), nullable=False, unique=True)
-    dang_hoat_dong = Column(Boolean, nullable=False, default=True)
     dich_vu = relationship("DichVu", back_populates="category")
 
     def __str__(self) -> str:
@@ -113,7 +111,6 @@ class DichVu(db.Model):
     thoi_luong = Column(Integer, nullable=False)
     description = Column(String(255), nullable=True)
     category_id = Column(Integer, ForeignKey("category.id"), nullable=False)
-    dang_hoat_dong = Column(Boolean, nullable=False, default=True)
     version = Column(Integer, nullable=False, default=1)
 
     __table_args__ = (

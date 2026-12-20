@@ -121,8 +121,8 @@ def current_account(roles):
     if type(account_id) is not int or account_id <= 0:
         raise BookingError("UNAUTHENTICATED", "Bạn cần đăng nhập.", 401)
     account = db.session.get(TaiKhoan, account_id)
-    if account is None or not account.dang_hoat_dong:
-        raise BookingError("UNAUTHENTICATED", "Tài khoản không hợp lệ hoặc đã khóa.", 401)
+    if account is None:
+        raise BookingError("UNAUTHENTICATED", "Tài khoản không hợp lệ.", 401)
     allowed_roles = (roles,) if isinstance(roles, VaiTro) else tuple(roles)
     if account.vai_tro not in allowed_roles:
         raise BookingError("FORBIDDEN", "Bạn không có quyền thực hiện thao tác này.", 403)
@@ -130,11 +130,9 @@ def current_account(roles):
 
 
 def require_active_service(service):
-    """Đảm bảo dịch vụ tồn tại và cả dịch vụ lẫn danh mục đều đang hoạt động."""
+    """Đảm bảo dịch vụ tồn tại."""
     if service is None:
         raise BookingError("SERVICE_NOT_FOUND", "Không tìm thấy dịch vụ.", 404)
-    if not service.dang_hoat_dong or not service.category.dang_hoat_dong:
-        raise BookingError("SERVICE_UNAVAILABLE", "Dịch vụ đang ngừng nhận lịch.", 409)
 
 
 def parse_start_time(raw):
@@ -176,11 +174,7 @@ def danh_sach_ktv(start, end, daily_limit):
     technicians = db.session.execute(
         db.select(NhanVien)
         .join(NhanVien.tai_khoan)
-        .where(
-            NhanVien.dang_hoat_dong.is_(True),
-            TaiKhoan.dang_hoat_dong.is_(True),
-            TaiKhoan.vai_tro == VaiTro.KY_THUAT_VIEN,
-        )
+        .where(TaiKhoan.vai_tro == VaiTro.KY_THUAT_VIEN)
         .order_by(NhanVien.id)
     ).scalars().all()
     if not technicians:
@@ -513,10 +507,8 @@ def xac_nhan_dat_lich(lich_hen_id):
     employee_account = db.session.get(
         TaiKhoan, employee.tai_khoan_id, with_for_update=True, populate_existing=True
     )
-    if (not employee.dang_hoat_dong or employee_account is None
-            or not employee_account.dang_hoat_dong
-            or employee_account.vai_tro != VaiTro.KY_THUAT_VIEN):
-        raise BookingError("EMPLOYEE_UNAVAILABLE", "Cần kỹ thuật viên đang hoạt động.", 409)
+    if employee_account is None or employee_account.vai_tro != VaiTro.KY_THUAT_VIEN:
+        raise BookingError("EMPLOYEE_UNAVAILABLE", "Cần tài khoản kỹ thuật viên hợp lệ.", 409)
 
     appointment = db.session.get(
         PhieuLichHen, lich_hen_id, with_for_update=True, populate_existing=True

@@ -1,6 +1,7 @@
 """Tầng truy cập dữ liệu (DAO) cho toàn bộ ứng dụng spa, tách biệt khỏi route và template."""
 from __future__ import annotations
 
+from pathlib import Path
 from datetime import datetime, timedelta
 from typing import Optional
 
@@ -17,14 +18,11 @@ from src.spa_time import now_vn
 import hashlib
 import cloudinary.uploader
 
+ALLOWED_AVATAR_EXTS = {".png", ".jpg", ".webp", ".jpeg"}
 
 def active_services_stmt(kw: Optional[str] = None, cate_id: Optional[int] = None):
-    """Tạo câu truy vấn cơ sở chỉ lấy dịch vụ và danh mục đang hoạt động."""
-    stmt = (
-        db.select(DichVu)
-        .join(DichVu.category)
-        .where(DichVu.dang_hoat_dong.is_(True), Category.dang_hoat_dong.is_(True))
-    )
+    """Tạo câu truy vấn cơ sở lấy danh sách dịch vụ."""
+    stmt = db.select(DichVu).join(DichVu.category)
     if kw and kw.strip():
         stmt = stmt.where(DichVu.name.ilike(f"%{kw.strip()}%"))
     if cate_id is not None and cate_id > 0:
@@ -33,8 +31,8 @@ def active_services_stmt(kw: Optional[str] = None, cate_id: Optional[int] = None
 
 
 def load_categories() -> list[Category]:
-    """Lấy danh sách các danh mục dịch vụ đang hoạt động."""
-    stmt = db.select(Category).where(Category.dang_hoat_dong.is_(True)).order_by(Category.id)
+    """Lấy danh sách các danh mục dịch vụ."""
+    stmt = db.select(Category).order_by(Category.id)
     return list(db.session.scalars(stmt).all())
 
 
@@ -196,6 +194,23 @@ def add_user(name, username, password, avatar):
         
     db.session.add(u)
     db.session.commit()
+    
+def doi_avatar(user_id: int, avatar_file) -> str:
+    if not avatar_file or not avatar_file.filename:
+        raise ValueError("Vui lòng chọn file ảnh.")
+    
+    file_ext = Path(avatar_file.filename).suffix.lower()
+    if file_ext not in ALLOWED_AVATAR_EXTS:
+        raise ValueError("Không hỗ trợ định dạng tệp.")
+    
+    user = get_user_by_id(user_id)
+    if user is None:
+        raise ValueError("Không tìm thấy tài khoản")
+    
+    result = cloudinary.uploader.upload(avatar_file)
+    user.avatar = result['secure_url']
+    db.session.commit()
+    return user.avatar
 
 
 def check_existing_username(username: str) -> Optional[TaiKhoan]:

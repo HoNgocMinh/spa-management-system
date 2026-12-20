@@ -43,8 +43,7 @@ def dich_vu_to_dict(dich_vu):
 
 
 def dich_vu_hien_thi():
-    return (db.select(DichVu).join(DichVu.category)
-            .where(DichVu.dang_hoat_dong.is_(True), Category.dang_hoat_dong.is_(True)))
+    return db.select(DichVu)
 
 
 def parse_name(raw):
@@ -78,8 +77,6 @@ def parse_category_id(raw):
     category = db.session.get(Category, positive_id(raw, "category_id"))
     if category is None:
         raise BookingError("CATEGORY_NOT_FOUND", "Không tìm thấy danh mục.", 404)
-    if not category.dang_hoat_dong:
-        raise BookingError("CATEGORY_UNAVAILABLE", "Danh mục đang ngừng hoạt động.", 409)
     return category.id
 
 
@@ -155,19 +152,14 @@ def tao_dich_vu():
 @service_errors
 def cap_nhat_dich_vu(dich_vu_id):
     current_account(VaiTro.QUAN_LY)
-    data = read_json(set(PARSERS) | {"dang_hoat_dong"})
+    data = read_json(set(PARSERS))
     if not data:
         raise BookingError("EMPTY_BODY", "Cần gửi ít nhất một trường để cập nhật.")
     dich_vu = db.session.get(DichVu, dich_vu_id)
     if dich_vu is None:
         raise BookingError("DICH_VU_NOT_FOUND", "Không tìm thấy dịch vụ.", 404)
     for field, value in data.items():
-        if field == "dang_hoat_dong":
-            if type(value) is not bool:
-                raise BookingError("INVALID_ACTIVE_FLAG", "dang_hoat_dong phải là true/false.")
-        else:
-            value = PARSERS[field](value)
-        setattr(dich_vu, field, value)
+        setattr(dich_vu, field, PARSERS[field](value))
     db.session.flush()
     result = dich_vu_to_dict(dich_vu)
     db.session.commit()
