@@ -1,12 +1,15 @@
 import math
 
-from flask import render_template, request, flash, redirect
-from flask_login import login_user, logout_user, login_required, current_user
+from flask import flash, redirect, render_template, request
+from flask_login import current_user, login_required, login_user, logout_user
 
-from src import app, dao, db, login_manager
+from src import app, db, login_manager
 from src.models import VaiTro
+from src.services import auth_service, dich_vu_service
+
 
 def _parse_positive_int(raw, default=None):
+    """Chuyển tham số query sang số nguyên dương, trả về default nếu không hợp lệ."""
     try:
         val = int(raw)
         return val if val > 0 else default
@@ -16,13 +19,14 @@ def _parse_positive_int(raw, default=None):
 
 @app.route("/")
 def index():
+    """Hiển thị trang chủ kèm danh sách dịch vụ có lọc và phân trang."""
     kw = (request.args.get("kw") or "").strip()
     cate_id = _parse_positive_int(request.args.get("category_id"))
     page = _parse_positive_int(request.args.get("page"), default=1)
 
     page_size = app.config.get("PAGE_SIZE", 20)
-    services = dao.load_services(kw=kw, cate_id=cate_id, page=page)
-    total = dao.count_services(kw=kw, cate_id=cate_id)
+    services = dich_vu_service.load_services(kw=kw, cate_id=cate_id, page=page)
+    total = dich_vu_service.count_services(kw=kw, cate_id=cate_id)
     pages = max(1, math.ceil(total / page_size))
 
     return render_template(
@@ -37,71 +41,80 @@ def index():
 
 @app.route("/login")
 def login():
+    """Hiển thị trang đăng nhập."""
     return render_template("auth/login.html")
 
-@app.route("/login", methods=['POST'])
+
+@app.route("/login", methods=["POST"])
 def process_login():
-    username = request.form.get('username')
-    password = request.form.get('password')
-    next_url = request.args.get('next')
-    
-    if next_url and not next_url.startswith('/'):
+    """Xử lý đăng nhập và chuyển hướng an toàn về next_url, /admin hoặc /."""
+    username = request.form.get("username")
+    password = request.form.get("password")
+    next_url = request.args.get("next")
+
+    if next_url and not next_url.startswith("/"):
         next_url = None
-    
-    user = dao.authenticate(username, password)
-    
+
+    user = auth_service.authenticate(username, password)
     if not user:
-        flash("Tài khoản hoặc mật khẩu không chính xác! Vui lòng kiểm tra lại!", category='danger')
-        return redirect(next_url or '/login')
+        flash("Tài khoản hoặc mật khẩu không chính xác! Vui lòng kiểm tra lại!", category="danger")
+        return redirect(next_url or "/login")
+
     login_user(user)
-    
     if next_url:
         return redirect(next_url)
     if user.vai_tro == VaiTro.ADMIN:
-        return redirect('/admin')
-    
-    return redirect('/')
+        return redirect("/admin")
+    return redirect("/")
 
-@app.route('/logout')
+
+@app.route("/logout")
 def process_logout():
+    """Đăng xuất người dùng hiện tại."""
     logout_user()
-    return redirect('/login')
+    return redirect("/login")
+
 
 @app.route("/register")
 def register_view():
+    """Hiển thị trang đăng ký."""
     return render_template("auth/register.html")
 
-@app.route('/register', methods=['POST'])
+
+@app.route("/register", methods=["POST"])
 def process_register():
-    password = request.form.get('password')
-    username = request.form.get('username')
-    confirm = request.form.get('confirm')
-    
+    """Xử lý đăng ký tài khoản mới."""
+    password = request.form.get("password")
+    username = request.form.get("username")
+    confirm = request.form.get("confirm")
+
     if not password or not confirm or password != confirm:
-        flash('Mật khẩu không khớp!', category='danger')
-    elif dao.check_existing_username(username) is not None:
-        flash('Tên đăng nhập đã tồn tại!', category='danger')
+        flash("Mật khẩu không khớp!", category="danger")
+    elif auth_service.check_existing_username(username) is not None:
+        flash("Tên đăng nhập đã tồn tại!", category="danger")
     else:
         data = request.form.copy()
-        del data['confirm']
-        avatar = request.files.get('avatar')
-        
-        try:
-            dao.add_user(**data, avatar=avatar)
-        except Exception as ex:
-            flash(f'Hệ thống lỗi!\nLỗi: {str(ex)}', category='danger')
-        else:
-            return redirect('/login')
-        
-    return redirect('/register')
+        del data["confirm"]
+        avatar = request.files.get("avatar")
 
-@app.route("/profile", methods=['GET', 'POST'])
+        try:
+            auth_service.add_user(**data, avatar=avatar)
+        except Exception as ex:
+            flash(f"Hệ thống lỗi!\nLỗi: {str(ex)}", category="danger")
+        else:
+            return redirect("/login")
+
+    return redirect("/register")
+
+
+@app.route("/profile", methods=["GET", "POST"])
 @login_required
 def update_profile():
-    if request.method == 'POST':
-        avatar = request.files.get('avatar')
+    """Hiển thị và xử lý đổi ảnh đại diện của người dùng đang đăng nhập."""
+    if request.method == "POST":
+        avatar = request.files.get("avatar")
         try:
-            dao.doi_avatar(current_user.id, avatar)
+            auth_service.doi_avatar(current_user.id, avatar)
             flash("Đổi ảnh đại diện thành công!", category="success")
             return redirect("/")
         except ValueError as ex:
@@ -112,22 +125,25 @@ def update_profile():
         return redirect("/profile")
     return render_template("auth/profile.html")
 
-        
 
 @app.route("/health-check")
 def health_check():
+    """Kiểm tra trạng thái hoạt động của server."""
     return "Server is running"
 
 
 @app.context_processor
 def common_responses():
+    """Đưa danh sách danh mục dùng chung vào mọi template."""
     return {
-        "categories": dao.load_categories(),
+        "categories": dich_vu_service.load_categories(),
     }
+
 
 @login_manager.user_loader
 def load_user(user_id):
-    return dao.get_user_by_id(user_id)
+    """Tải tài khoản cho Flask-Login từ ID lưu trong session."""
+    return auth_service.get_user_by_id(user_id)
 
 
 if __name__ == "__main__":

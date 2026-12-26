@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 import os
 
 from flask import Flask
@@ -14,6 +15,10 @@ app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 app.config['PAGE_SIZE'] = 12
 
 BASE_DIR = Path(__file__).resolve().parents[1]
+CURR_TZ = timezone(timedelta(hours=7))
+
+def time_now():
+    return datetime.now(CURR_TZ).replace(tzinfo=None)
 
 cloudinary.config(
     cloud_name = "vh5zf7jl",

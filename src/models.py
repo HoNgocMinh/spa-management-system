@@ -3,13 +3,12 @@ import sys
 from decimal import Decimal
 from pathlib import Path
 
-from src import db, app
+from src import db, app, time_now
 from sqlalchemy import (
     Boolean, CheckConstraint, Column, DateTime, Enum, ForeignKey,
     Index, Integer, Numeric, String, Text,
 )
 from sqlalchemy.orm import relationship
-from src.spa_time import now_vn
 from flask_login import UserMixin
 
 
@@ -144,7 +143,7 @@ class PhieuLichHen(db.Model):
     nguoi_tao = relationship("TaiKhoan")
     trang_thai = Column(Enum(TrangThaiDatLich), nullable=False, default=TrangThaiDatLich.DANG_CHO_XAC_NHAN)
     ghi_chu = Column(Text, nullable=True)
-    created_at = Column(DateTime, nullable=False, default=now_vn)
+    created_at = Column(DateTime, nullable=False, default=time_now)
 
     __table_args__ = (
         Index("ix_phieu_lich_hen_nhan_vien_bat_dau", "nhan_vien_thuc_hien_id", "bat_dau"),
@@ -190,7 +189,7 @@ class HoaDon(db.Model):
     id = Column(Integer, primary_key=True, autoincrement=True)
     khach_hang_id = Column(Integer, ForeignKey("khach_hang.id"), nullable=False)
     nguoi_lap_id = Column(Integer, ForeignKey("tai_khoan.id"), nullable=False)
-    ngay_lap = Column(DateTime, nullable=False, default=now_vn)
+    ngay_lap = Column(DateTime, nullable=False, default=time_now)
     tong_tien_dich_vu = Column(Numeric(12, 0), nullable=False, default=Decimal("0"))
     tong_giam_gia = Column(Numeric(12, 0), nullable=False, default=Decimal("0"))
     tong_vat = Column(Numeric(12, 0), nullable=False, default=Decimal("0"))
@@ -267,7 +266,7 @@ class QuyDinh(db.Model):
     ty_le_vat = Column(Numeric(5, 2), nullable=False, default=Decimal("10"))
     gioi_han_khach_ngay_nvien = Column(Integer, nullable=False, default=5)
     ty_le_giam_gia_toi_da = Column(Numeric(5, 2), nullable=False, default=Decimal("20"))
-    updated_at = Column(DateTime, nullable=False, default=now_vn, onupdate=now_vn)
+    updated_at = Column(DateTime, nullable=False, default=time_now, onupdate=time_now)
     updated_by_id = Column(Integer, ForeignKey("tai_khoan.id"), nullable=True)
 
     __table_args__ = (

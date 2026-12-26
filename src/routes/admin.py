@@ -6,7 +6,8 @@ from wtforms import PasswordField
 from wtforms.fields.numeric import FloatField
 import hashlib
 
-from src import app, dao, db
+from src import app, db
+from src.services import dich_vu_service
 from src.models import (
     Category, DichVu, KhachHang, NhanVien,
     PhieuLichHen, QuyDinh, TaiKhoan, VaiTro,
@@ -25,7 +26,7 @@ class MyAdminIndexView(AdminIndexView):
     
     @expose("/")
     def index(self):
-        return self.render("admin/index.html", stats=dao.count_services_by_category())
+        return self.render("admin/index.html", stats=dich_vu_service.count_services_by_category())
 
 
 class AdminView(ModelView):
