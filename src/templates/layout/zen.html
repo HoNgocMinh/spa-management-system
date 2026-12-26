@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{% block title %}{% endblock %} · An Spa</title>
+<link rel="stylesheet" href="/static/zen/style.css">
+<link rel="stylesheet" href="/static/zen/pages.css">
+<link rel="stylesheet" href="/static/zen/type.css"></head>
+<body id="top" class="{% block page %}inner{% endblock %}">
+<nav aria-label="Điều hướng chính">
+<a class="brand" href="/">An Spa</a>
+<a href="/#about">Triết lý</a>
+<a href="/dich-vu">Dịch vụ</a>
+<a href="/dat-lich">Đặt lịch</a>
+{% if current_user.is_authenticated %}
+<a href="/profile">Tài khoản</a>
+{% if current_user.vai_tro.value == 'ADMIN' %}<a href="/admin/">Quản trị</a>{% elif current_user.vai_tro.value=="THU_NGAN" %}<a href="/admin/billing/">Hóa đơn</a>
+{% elif current_user.vai_tro.name=="LE_TAN" %}<a href="/le-tan">Lễ tân</a>
+{% elif current_user.vai_tro.name=="KY_THUAT_VIEN" %}<a href="/ky-thuat">Lịch phân công</a>
+{% elif current_user.vai_tro.name=="KHACH_HANG" %}<a href="/lich-su">Lịch của tôi</a>{% endif %}
+<a href="/logout">Đăng xuất</a>
+{% else %}
+<a href="/login">Đăng nhập</a>
+<a href="/register">Đăng ký</a>
+{% endif %}
+</nav>
+{% for category,message in get_flashed_messages(with_categories=true) %}
+<div role="alert" class="alert alert-{{category}}">{{message}}</div>
+{% endfor %}
+{% block content %}{% endblock %}
+<footer><a href="/">An Spa</a><a href="/dich-vu">Tất cả dịch vụ</a><a href="/dat-lich#lookup">Tra cứu lịch hẹn</a></footer>
+</body></html>

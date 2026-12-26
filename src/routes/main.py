@@ -1,6 +1,6 @@
 import math
 
-from flask import render_template, request, flash, redirect
+from flask import session, render_template, request, flash, redirect
 from flask_login import login_user, logout_user, login_required, current_user
 
 from src import app, dao, db, login_manager
@@ -26,7 +26,7 @@ def index():
     pages = max(1, math.ceil(total / page_size))
 
     return render_template(
-        "index.html",
+        "dichVu.html" if kw or cate_id or page > 1 or request.args.get("catalog") else "index.html",
         services=services,
         pages=pages,
         current_page=page,
@@ -41,22 +41,29 @@ def login():
 
 @app.route("/login", methods=['POST'])
 def process_login():
-    username = request.form.get('username')
-    password = request.form.get('password')
+    username = request.form.get('username', '').strip()
+    password = request.form.get('password', '')
     next_url = request.args.get('next')
     
-    if next_url and not next_url.startswith('/'):
+    if next_url and (not next_url.startswith('/') or next_url.startswith('//') or chr(92) in next_url):
         next_url = None
     
     user = dao.authenticate(username, password)
     
     if not user:
         flash("Tài khoản hoặc mật khẩu không chính xác! Vui lòng kiểm tra lại!", category='danger')
-        return redirect(next_url or '/login')
+        return redirect('/login')
     login_user(user)
+    session['tai_khoan_id'] = user.id
     
     if next_url:
         return redirect(next_url)
+    if user.vai_tro == VaiTro.LE_TAN:
+        return redirect('/le-tan')
+    if user.vai_tro == VaiTro.KY_THUAT_VIEN:
+        return redirect('/ky-thuat')
+    if user.vai_tro == VaiTro.THU_NGAN:
+        return redirect('/admin/billing/')
     if user.vai_tro == VaiTro.ADMIN:
         return redirect('/admin')
     
@@ -64,6 +71,7 @@ def process_login():
 
 @app.route('/logout')
 def process_logout():
+    session.pop('tai_khoan_id', None)
     logout_user()
     return redirect('/login')
 
@@ -73,23 +81,27 @@ def register_view():
 
 @app.route('/register', methods=['POST'])
 def process_register():
-    password = request.form.get('password')
-    username = request.form.get('username')
+    password = request.form.get('password', '')
+    username = request.form.get('username', '').strip()
     confirm = request.form.get('confirm')
     
-    if not password or not confirm or password != confirm:
+    if not username or not request.form.get('name', '').strip() or not password.strip():
+        flash('Vui lòng nhập đủ thông tin.', category='danger')
+    elif password != confirm:
         flash('Mật khẩu không khớp!', category='danger')
     elif dao.check_existing_username(username) is not None:
         flash('Tên đăng nhập đã tồn tại!', category='danger')
     else:
         data = request.form.copy()
+        data['username'] = username
         del data['confirm']
         avatar = request.files.get('avatar')
         
         try:
             dao.add_user(**data, avatar=avatar)
         except Exception as ex:
-            flash(f'Hệ thống lỗi!\nLỗi: {str(ex)}', category='danger')
+            db.session.rollback()
+            flash('Không thể tạo tài khoản. Vui lòng thử lại.', category='danger')
         else:
             return redirect('/login')
         

@@ -2,6 +2,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from functools import wraps
 
 from flask import request, session
+import os
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from src import app, db
@@ -122,18 +123,30 @@ def parse_payment_method(raw):
 @app.post("/api/v1/hoa-don")
 @invoice_errors
 def tao_hoa_don():
-    account = current_account(VaiTro.THU_NGAN)
     if db.engine.dialect.name == "mysql":
-        db.session.connection(execution_options={"isolation_level": "READ COMMITTED"})
+        db.session.connection(execution_options={"isolation_level":"READ COMMITTED"})
+    account = current_account((VaiTro.THU_NGAN, VaiTro.ADMIN))
 
-    data = read_json({"chi_tiet"})
+
+    data = read_json({"chi_tiet", "ma_giam_gia"})
     raw_items = parse_invoice_items(data.get("chi_tiet"))
 
     quy_dinh = db.session.scalar(db.select(QuyDinh).where(QuyDinh.singleton.is_(True)))
     if quy_dinh is None:
         raise BookingError("SETTINGS_REQUIRED", "Chưa có cấu hình quy định.", 409)
     vat_rate = Decimal(quy_dinh.ty_le_vat)
-    max_discount = Decimal(quy_dinh.ty_le_giam_gia_toi_da)
+    max_discount = min(Decimal("20"), Decimal(quy_dinh.ty_le_giam_gia_toi_da))
+    code = data.get("ma_giam_gia", "")
+    if not isinstance(code, str):
+        raise BookingError("INVALID_CODE", "Mã giảm giá không hợp lệ.")
+    code = code.upper().strip()
+    if code:
+        rates = coupon_rates()
+        if code not in rates:
+            raise BookingError("INVALID_CODE", "Mã giảm giá không hợp lệ.")
+        if any(parse_discount_rate(rate, max_discount) for _,rate in raw_items):
+            raise BookingError("INVALID_CODE", "Không cộng dồn mã và giảm giá thủ công.")
+        raw_items = [(ticket_id, rates[code]) for ticket_id, _ in raw_items]
 
     items_with_rate = [
         (ticket_id, parse_discount_rate(raw_rate, max_discount))
@@ -235,7 +248,7 @@ def get_chi_tiet_hoa_don(hoa_don_id):
     account = db.session.get(TaiKhoan, account_id)
     if account is None:
         raise BookingError("UNAUTHENTICATED", "Tài khoản không hợp lệ.", 401)
-    if account.vai_tro not in (VaiTro.THU_NGAN, VaiTro.KHACH_HANG):
+    if account.vai_tro not in (VaiTro.THU_NGAN, VaiTro.ADMIN, VaiTro.KHACH_HANG):
         raise BookingError("FORBIDDEN", "Bạn không có quyền thực hiện thao tác này.", 403)
 
     hoa_don = db.session.get(HoaDon, hoa_don_id)
@@ -252,9 +265,8 @@ def get_chi_tiet_hoa_don(hoa_don_id):
 @invoice_errors
 def thanh_toan_hoa_don(hoa_don_id):
     """Thu ngân ghi nhận thanh toán hóa đơn một lần duy nhất trong transaction."""
-    current_account(VaiTro.THU_NGAN)
-    if db.engine.dialect.name == "mysql":
-        db.session.connection(execution_options={"isolation_level": "READ COMMITTED"})
+    current_account((VaiTro.THU_NGAN, VaiTro.ADMIN))
+
 
     data = read_json({"phuong_thuc_thanh_toan"})
     method = parse_payment_method(data.get("phuong_thuc_thanh_toan"))
@@ -270,11 +282,32 @@ def thanh_toan_hoa_don(hoa_don_id):
     paid_at = now_vn()
     if paid_at < hoa_don.ngay_lap:
         paid_at = hoa_don.ngay_lap
-    hoa_don.phuong_thuc_thanh_toan = method
-    hoa_don.thanh_toan_luc = paid_at
-    hoa_don.trang_thai_thanh_toan = TrangThaiThanhToan.DA_THANH_TOAN
+    updated = HoaDon.query.filter_by(id=hoa_don.id, trang_thai_thanh_toan=TrangThaiThanhToan.CHUA_THANH_TOAN).update(
+        dict(phuong_thuc_thanh_toan=method, thanh_toan_luc=paid_at,
+             trang_thai_thanh_toan=TrangThaiThanhToan.DA_THANH_TOAN))
+    if not updated:
+        raise BookingError("INVOICE_ALREADY_PAID", "Hóa đơn đã được thanh toán.", 409)
+    db.session.refresh(hoa_don)
 
     db.session.flush()
     result = hoa_don_to_dict(hoa_don)
     db.session.commit()
     return {"data": result, "message": "Ghi nhận thanh toán thành công."}, 200
+
+
+def coupon_rates():
+    default = "" if os.getenv("DATABASE_URL") else "AN10:10,AN20:20"
+    return {k.strip().upper(): v.strip() for pair in os.getenv("SPA_COUPONS", default).split(",")
+            if ":" in pair for k,v in [pair.split(":",1)] if k.strip()}
+
+
+@app.post("/api/v1/hoa-don/kiem-tra-ma")
+@invoice_errors
+def coupon():
+    current_account((VaiTro.ADMIN, VaiTro.THU_NGAN))
+    code = read_json({"code"}).get("code")
+    value = coupon_rates().get(str(code).strip().upper())
+    if not value:
+        raise BookingError("INVALID_CODE", "Mã giảm giá không hợp lệ.")
+    limit = min(Decimal("20"), QuyDinh.query.first().ty_le_giam_gia_toi_da)
+    return {"rate": str(parse_discount_rate(value, limit))}

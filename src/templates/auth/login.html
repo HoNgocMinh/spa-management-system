@@ -1,30 +1,16 @@
-{% extends 'layout/base.html' %}
-
+{% extends 'layout/zen.html' %}
 {% block title %}Đăng nhập{% endblock %}
-
 {% block content %}
-<h1 class="text-center text-success mt-3">ĐĂNG NHẬP NGƯỜI DÙNG</h1>
+<main class="account login">
+<div class="scene"></div>
+<form method="post">
+<small>AN SPA &nbsp; / &nbsp; TÀI KHOẢN</small>
+<h1>Đăng nhập</h1>
+<label>Tên đăng nhập<input required name="username" type="text" autocomplete="username" maxlength=50></label>
+<label>Mật khẩu<input required name="password" type="password" autocomplete="current-password" ></label>
 
-{% with messages = get_flashed_messages(with_categories=True) %}
-  {% if messages %}
-    {% for category, message in messages %}
-      <div class="alert alert-{{ category }} mt-2">{{ message }}</div>
-    {% endfor %}
-  {% endif %}
-{% endwith %}
-
-<form method="post" action="/login">
-  <div class="form-floating mb-3 mt-3">
-    <input type="text" class="form-control" id="username" placeholder="Tên đăng nhập" name="username" required />
-    <label for="username">Tên đăng nhập</label>
-  </div>
-  <div class="form-floating mb-3 mt-3">
-    <input type="password" class="form-control" id="password" placeholder="Mật khẩu" name="password" required />
-    <label for="password">Mật khẩu</label>
-  </div>
-  <div class="d-flex justify-content-between align-items-center mb-3">
-    <button type="submit" class="btn btn-success">Đăng nhập</button>
-    <a href="/register" class="text-decoration-none">Chưa có tài khoản? Đăng ký</a>
-  </div>
+<button class="btn">Đăng nhập</button>
+<p>Chưa có tài khoản? <a href="/register">Đăng ký</a></p>
 </form>
+</main>
 {% endblock %}

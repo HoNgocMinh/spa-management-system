@@ -7,7 +7,7 @@ from typing import Optional
 
 from sqlalchemy import func
 from sqlalchemy.orm import joinedload
-from werkzeug.security import check_password_hash
+from werkzeug.security import check_password_hash, generate_password_hash
 
 from src import app, db
 from src.models import (
@@ -113,6 +113,18 @@ def lookup_bookings(keyword: str) -> list[PhieuLichHen]:
     return list(db.session.scalars(stmt.order_by(PhieuLichHen.bat_dau.desc()).limit(10)).all())
 
 
+def booked_intervals(service_id, start, end):
+    return db.session.execute(db.select(PhieuLichHen.bat_dau, PhieuLichHen.ket_thuc).where(
+        PhieuLichHen.dich_vu_id == service_id,
+        PhieuLichHen.trang_thai.notin_([TrangThaiDatLich.DA_HUY, TrangThaiDatLich.KHONG_DEN]),
+        PhieuLichHen.bat_dau < end, PhieuLichHen.ket_thuc > start
+    )).all()
+
+
+def service_busy(service_id, start, end):
+    return bool(booked_intervals(service_id, start, end))
+
+
 def create_web_booking(
     *,
     dich_vu_id: int,
@@ -124,6 +136,7 @@ def create_web_booking(
     customer_address: Optional[str] = None,
     notes: Optional[str] = None,
     nguoi_tao_id: Optional[int] = None,
+    source=NguonDat.ONLINE,
 ) -> PhieuLichHen:
     """Xác thực đầu vào từ form đặt lịch và lưu PhieuLichHen vào CSDL."""
     service = get_service_by_id(dich_vu_id)
@@ -143,7 +156,15 @@ def create_web_booking(
     if not name or not phone:
         raise ValueError("Vui lòng nhập đầy đủ họ tên và số điện thoại.")
 
+    from src.routes.datLich import check_trung_gio, get_daily_customer_limit, TIME_SLOTS
+    if start.year >= 9999 or len(name)>100 or len(phone)>20 or len(customer_email or "")>120:
+        raise ValueError("Kiểm tra lại ngày hẹn và thông tin liên hệ.")
+    if source == NguonDat.ONLINE and time_slot not in TIME_SLOTS:
+        raise ValueError("Vui lòng chọn một khung giờ trong danh sách.")
+    end = start + timedelta(minutes=service.thoi_luong)
     customer = db.session.scalar(db.select(KhachHang).where(KhachHang.phone == phone))
+    check_trung_gio(customer.id if customer else None, start, end,
+                    get_daily_customer_limit(), service.id, web=True)
     if customer is None:
         customer = KhachHang(
             name=name,
@@ -153,21 +174,20 @@ def create_web_booking(
         )
         db.session.add(customer)
         db.session.flush()
-    else:
+    elif source == NguonDat.TAI_QUAY or (nguoi_tao_id and customer.tai_khoan_id == nguoi_tao_id):
         customer.name = name
         if customer_email and customer_email.strip():
             customer.email = customer_email.strip()
         if customer_address and customer_address.strip():
             customer.address = customer_address.strip()
 
-    end = start + timedelta(minutes=service.thoi_luong)
     appointment = PhieuLichHen(
         khach_hang_id=customer.id,
         dich_vu_id=service.id,
         nhan_vien_thuc_hien_id=None,
         bat_dau=start,
         ket_thuc=end,
-        nguon_dat=NguonDat.ONLINE,
+        nguon_dat=source,
         nguoi_tao_id=nguoi_tao_id,
         trang_thai=TrangThaiDatLich.DANG_CHO_XAC_NHAN,
         ghi_chu=(notes or "").strip() or None,
@@ -178,15 +198,26 @@ def create_web_booking(
 
 
 def authenticate(username: str, password: str) -> Optional[TaiKhoan]:
-    password = str(hashlib.md5(password.strip().encode('utf-8')).hexdigest())
-    return TaiKhoan.query.filter(TaiKhoan.username==username.strip(), TaiKhoan.password_hash==password).first()
+    user = TaiKhoan.query.filter_by(username=username.strip()).first()
+    if not user:
+        return None
+    password = password.strip()
+    if len(user.password_hash) == 32:
+        # Keep existing accounts usable, upgrading the legacy hash on login.
+        if user.password_hash != hashlib.md5(password.encode()).hexdigest():
+            return None
+        user.password_hash = generate_password_hash(password)
+        db.session.commit()
+        return user
+    return user if check_password_hash(user.password_hash, password) else None
+
 
 def get_user_by_id(user_id: int):
     """Tìm tài khoản theo ID."""
-    return TaiKhoan.query.get(user_id)
+    return db.session.get(TaiKhoan, int(user_id))
 
 def add_user(name, username, password, avatar):
-    password = str(hashlib.md5(password.strip().encode('utf-8')).hexdigest())    
+    password = generate_password_hash(password.strip())
     u = TaiKhoan(name=name, username=username, password_hash=password)
     if avatar:
         result = cloudinary.uploader.upload(avatar)

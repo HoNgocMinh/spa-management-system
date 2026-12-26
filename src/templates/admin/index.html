@@ -1,87 +1,14 @@
-{% extends 'admin/master.html' %}
-
-{% block body %}
-{% if current_user.is_authenticated %}
-<div class="row align-items-center mb-3">
-  <div class="col-2">
-    <img src="{{ current_user.avatar }}" class="img-fluid rounded" alt="Avatar" />
-  </div>
-  <div class="col-10">
-    <h4>Chào <span class="text-success">{{ current_user.username }}</span>!</h4>
-  </div>
-</div>
-
-<div class="row mt-3">
-  <div class="col-5">
-    <table class="table">
-      <tr>
-        <th>Id</th>
-        <th>Tên danh mục</th>
-        <th>Số lượng</th>
-      </tr>
-      {% for s in stats %}
-      <tr>
-        <td>{{ s[0] }}</td>
-        <td>{{ s[1] }}</td>
-        <td>{{ s[2] }}</td>
-      </tr>
-      {% endfor %}
-    </table>
-  </div>
-  <div class="col-7">
-    <canvas id="myChart"></canvas>
-  </div>
-</div>
-
-<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-<script>
-  let labels = [];
-  let data = [];
-
-  {% for s in stats %}
-  data.push({{ s[2] }});
-  labels.push('{{ s[1] }}');
-  {% endfor %}
-
-  window.onload = function() {
-    const ctx = document.getElementById('myChart');
-    if (!ctx) return;
-
-    new Chart(ctx, {
-      type: 'pie',
-      data: {
-        labels: labels,
-        datasets: [{
-          label: '# Số lượng',
-          data: data,
-          borderWidth: 1
-        }]
-      }
-    });
-  };
-</script>
-
+{% extends 'admin/summary.html' %}
+{% block report %}
+<h2>Lịch hẹn sắp tới</h2>
+{% for item in upcoming %}
+<a class="appointment" href="/admin/phieulichhen/edit/?id={{item.id}}">
+<time>{{item.bat_dau.strftime('%H:%M · %d/%m')}}</time>
+<div>{{item.khach_hang.name}}<br><em>{{item.dich_vu.name}}</em></div>
+<span>{{'Chờ xác nhận' if item.trang_thai.name=='DANG_CHO_XAC_NHAN' else 'Đã xác nhận'}}</span>
+</a>
 {% else %}
-<h1 class="text-success text-center mt-1">ĐĂNG NHẬP QUẢN TRỊ</h1>
-
-{% with messages = get_flashed_messages(with_categories=True) %}
-  {% if messages %}
-    {% for category, message in messages %}
-      <div class="alert alert-{{ category }} mt-2">{{ message }}</div>
-    {% endfor %}
-  {% endif %}
-{% endwith %}
-
-<form method="post" action="/login">
-  <div class="mb-3 mt-3">
-    <label for="username" class="form-label">Tên đăng nhập:</label>
-    <input type="text" class="form-control" id="username" placeholder="Tên đăng nhập" name="username" required />
-  </div>
-  <div class="mb-3">
-    <label for="pwd" class="form-label">Mật khẩu:</label>
-    <input type="password" class="form-control" id="pwd" placeholder="Mật khẩu" name="password" required />
-  </div>
-  <button type="submit" class="btn btn-primary">Đăng nhập</button>
-</form>
-{% endif %}
+<div class="empty"><div></div>Chưa có lịch hẹn sắp tới.</div>
+{% endfor %}
+<a class="more" href="/admin/phieulichhen/">Tất cả lịch hẹn →</a>
 {% endblock %}

@@ -166,7 +166,7 @@ def get_daily_customer_limit():
     )
     if limit is None:
         raise BookingError("SETTINGS_REQUIRED", "Cần khởi tạo quy định trước khi xử lý lịch hẹn.", 409)
-    return limit
+    return min(limit, 5)
 
 
 def danh_sach_ktv(start, end, daily_limit):
@@ -221,7 +221,15 @@ def danh_sach_ktv(start, end, daily_limit):
     return result
 
 
-def check_trung_gio(khach_hang_id, start, end, daily_limit):
+def lock_booking():
+    # Serialize competing online requests until the transaction commits.
+    if db.engine.dialect.name == "sqlite":
+        db.session.execute(db.text("UPDATE quy_dinh SET id=id WHERE singleton=1"))
+    else:
+        db.session.execute(db.select(QuyDinh.id).where(QuyDinh.singleton.is_(True)).with_for_update()).all()
+
+
+def check_trung_gio(khach_hang_id, start, end, daily_limit, service_id, web=False):
     """Kiểm tra trùng giờ khi khách đặt lịch: chặn khách đặt chồng giờ hoặc khi khung giờ đã hết KTV trống."""
     # 1. Chính khách hàng không được đặt 2 lịch chồng giờ nhau
     customer_overlap = db.session.scalar(
@@ -235,9 +243,15 @@ def check_trung_gio(khach_hang_id, start, end, daily_limit):
     if customer_overlap is not None:
         raise BookingError("TIME_SLOT_CONFLICT", "Bạn đã có lịch hẹn khác trong khung giờ này.", 409)
 
+    if dao.service_busy(service_id, start, end):
+        raise BookingError("TIME_SLOT_CONFLICT", "Khung giờ đã có người đặt dịch vụ này. Vui lòng chọn giờ khác.", 409)
+
     # 2. Kiểm tra còn ít nhất 1 KTV khả dụng sau khi trừ các lịch đang chờ xác nhận cùng khung giờ
     # shortcut: không khóa toàn bảng khi khách tạo yêu cầu; khóa độc quyền thực hiện trên dòng NhanVien ở bước xác nhận.
     technicians = danh_sach_ktv(start, end, daily_limit)
+    if web and not technicians:
+        # A fresh local installation accepts pending requests before staff setup.
+        return
     available_ktv = sum(1 for item in technicians if item["kha_dung"])
     pending_overlap = db.session.scalar(
         db.select(db.func.count(PhieuLichHen.id)).where(
@@ -285,12 +299,34 @@ def gui_thong_bao(to_email, subject, body):
         return False
 
 
+@app.get("/dat-lich/khung-gio")
+def public_slots():
+    service = dao.get_service_by_id(request.args.get("service", type=int))
+    try:
+        day = date.fromisoformat(request.args.get("date", ""))
+        if service is None:
+            raise ValueError
+        midnight = datetime.combine(day, time.min)
+        taken = dao.booked_intervals(service.id, midnight, midnight + timedelta(days=1))
+        unavailable = []
+        for slot in TIME_SLOTS:
+            start = datetime.combine(day, time.fromisoformat(slot))
+            end = start + timedelta(minutes=service.thoi_luong)
+            if start <= now_vn() or any(a < end and b > start for a,b in taken):
+                unavailable.append(slot)
+        return {"unavailable": unavailable}, 200, {"Cache-Control":"no-store"}
+    except (ValueError, OverflowError):
+        return {"unavailable":[]}, 400
+
+
 TIME_SLOTS = ("09:00", "10:30", "12:00", "13:30", "14:00", "15:30", "17:00", "18:30")
 
 
 @app.route("/dat-lich", methods=["GET", "POST"], endpoint="trangDatLich")
 def trang_dat_lich():
     """Hiển thị và xử lý form đặt lịch / tra cứu lịch hẹn bằng Python phía server."""
+    if request.method == "POST":
+        lock_booking()
     services = dao.load_all_services()
     default_date = (now_vn() + timedelta(days=1)).date().isoformat()
     selected_service_id = request.args.get("service_id", type=int)
@@ -312,8 +348,8 @@ def trang_dat_lich():
 
     if request.method == "POST":
         form_data = request.form.to_dict()
-        selected_slot = form_data.get("time_slot") or "14:00"
-        selected_date = form_data.get("booking_date") or default_date
+        selected_slot = form_data.get("time_slot") or ""
+        selected_date = form_data.get("booking_date") or ""
         try:
             selected_service_id = int(form_data.get("dich_vu_id") or 0)
         except ValueError:
@@ -331,6 +367,11 @@ def trang_dat_lich():
                 notes=form_data.get("notes"),
                 nguoi_tao_id=session.get("tai_khoan_id"),
             )
+            gui_thong_bao(os.getenv("RECEPTION_EMAIL"), "Lịch mới cần xác nhận",
+                          f"SPA-{booking_receipt.id} · {booking_receipt.bat_dau:%d/%m/%Y %H:%M}")
+        except BookingError as err:
+            db.session.rollback()
+            booking_error = err.message
         except ValueError as err:
             db.session.rollback()
             booking_error = str(err)
@@ -360,6 +401,7 @@ def trang_dat_lich():
 @booking_errors
 def tao_lich_hen():
     """Khách hàng gửi yêu cầu đặt lịch: kiểm tra dữ liệu, check trùng giờ, lưu Chờ xác nhận và báo lễ tân."""
+    lock_booking()
     account = current_account(VaiTro.KHACH_HANG)
     if account.khach_hang is None:
         raise BookingError("CUSTOMER_PROFILE_REQUIRED", "Chưa có hồ sơ khách hàng.", 409)
@@ -377,7 +419,7 @@ def tao_lich_hen():
         raise BookingError("INVALID_START_TIME", "Giờ kết thúc vượt phạm vi cho phép.") from None
 
     daily_limit = get_daily_customer_limit()
-    check_trung_gio(account.khach_hang.id, start, end, daily_limit)
+    check_trung_gio(account.khach_hang.id, start, end, daily_limit, service_id)
     appointment = PhieuLichHen(
         khach_hang_id=account.khach_hang.id,
         dich_vu_id=service.id,
