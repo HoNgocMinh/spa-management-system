@@ -1,0 +1,65 @@
+{% extends 'layout/zen.html' %}
+{% block title %}{{title}}{% endblock %}
+{% macro token_field() %}<input type="hidden" name="token" value="{{token}}">{% endmacro %}
+{% macro service_field(active=0) %}<label>Dịch vụ<select required name="service">{% for s in services %}<option value="{{s.id}}" {{'selected' if active==s.id}}>{{s.name}} · {{s.thoi_luong}} phút</option>{% endfor %}</select></label>{% endmacro %}
+{% block content %}
+<link rel="stylesheet" href="/static/zen/workspace.css">
+<div class="banner datLich"><h1>{{title}}</h1></div>
+<main class="wrap work">
+{% if mode=='missing' %}<p>Chưa liên kết hồ sơ nhân viên. Quản trị viên cần gắn tài khoản này trong mục Nhân viên.</p>{% endif %}
+{% if mode=='desk' %}
+<p role="status"><a href="/le-tan?state=DANG_CHO_XAC_NHAN">{{pending}} lịch chờ xác nhận →</a></p>
+<details><summary>Tạo lịch tại quầy</summary>
+<form method="post">{{ token_field() }}
+<label>Họ tên<input name="name" required maxlength="100"></label>
+<label>Số điện thoại<input name="phone" type="tel" required maxlength="20"></label>
+<label>Email<input type="email" name="email" maxlength="120"></label>
+{{service_field()}}
+<label>Ngày<input name="day" type="date" min="{{today}}" value="{{today}}" required></label>
+<label>Giờ<input name="slot" type="time" required></label>
+<label>Ghi chú<input name="notes" maxlength="2000"></label>
+<button class="btn btn-primary">Tạo lịch</button></form></details>
+<form><label>Ngày hẹn<input name="day" type="date" value="{{day}}"></label>
+<label>Trạng thái<select name="state"><option value="">Tất cả</option>{% for k,v in labels.items() %}<option value="{{k}}" {{'selected' if request.args.state==k}}>{{v}}</option>{% endfor %}</select></label>
+<button class="btn">Lọc lịch</button><a href="/le-tan">Xem tất cả</a></form>
+{% endif %}
+{% if mode=='edit' %}
+<a href="/le-tan">← Danh sách lịch</a>
+<h2>{{item.khach_hang.name}} · {{item.khach_hang.phone}}</h2>
+<p>{{item.dich_vu.name}} · {{item.bat_dau.strftime('%H:%M · %d/%m/%Y')}} · {{labels[item.trang_thai.name]}}</p>
+<form method="post">{{token_field()}}
+{% if item.trang_thai.name in ['DANG_CHO_XAC_NHAN','DA_XAC_NHAN'] %}
+{{service_field(item.dich_vu_id)}}
+<label>Thời gian<input type="datetime-local" name="start" required value="{{item.bat_dau.strftime('%Y-%m-%dT%H:%M')}}"></label>
+<label>Kỹ thuật viên<select name="tech"><option value="">Chờ phân công</option>
+{% for t in techs %}<option value="{{t.id}}" {{'selected' if t.id==item.nhan_vien_thuc_hien_id}}>{{t.name}} · {{counts.get(t.id,0)}}/{{limit}} lịch khác ngày {{item.bat_dau.strftime('%d/%m')}}</option>{% endfor %}
+</select></label>
+<label>Ghi chú<input name="notes" value="{{item.ghi_chu or ''}}" maxlength="2000"></label>
+<p>Chọn kỹ thuật viên để xác nhận. Để trống nếu muốn giữ lịch chờ.</p>
+<button class="btn btn-primary" name="action" value="save">Lưu lịch</button>
+<button class="btn" formnovalidate name="action" value="cancel" onclick="return confirm('Hủy lịch này?')">Hủy lịch</button>
+{% endif %}
+{% if item.trang_thai.name in ['DA_XAC_NHAN','DANG_THUC_HIEN'] %}<button class="btn" formnovalidate name="action" value="finish">Hoàn thành dịch vụ</button>{% endif %}
+</form>
+{% if item.phieu_dich_vu %}<h2>Phiếu dịch vụ</h2><p>Ghi chú · {{item.phieu_dich_vu.ghi_chu or '—'}}</p><p>Phản hồi · {{item.phieu_dich_vu.phan_hoi_khach_hang or '—'}}</p>{% endif %}
+{% elif mode!='missing' %}
+{% if mode=='history' %}<p>Lịch đặt trực tuyến bằng tài khoản này. Trạng thái thay đổi khi spa xác nhận hoặc cập nhật lịch.</p><a class="btn" href="/dat-lich">Đặt lịch mới</a>{% endif %}
+{% for a in items %}
+<section><div><small>SPA-{{a.id}} · {{a.bat_dau.strftime('%d/%m/%Y · %H:%M')}} – {{a.ket_thuc.strftime('%H:%M')}}</small>
+<h2>{{a.dich_vu.name}}</h2>
+{% if mode!='history' %}<p>{{a.khach_hang.name}} · {{a.khach_hang.phone}} · {{'Tại quầy' if a.nguon_dat.name=='TAI_QUAY' else 'Trực tuyến'}}</p>{% endif %}
+{{labels[a.trang_thai.name]}} · {{a.nhan_vien_thuc_hien.name if a.nhan_vien_thuc_hien else 'Chờ phân công'}}
+{% if mode=='tech' %}<p>Yêu cầu · {{a.ghi_chu or '—'}}</p>{% endif %}</div>
+{% if mode=='desk' %}<a class="btn" href="/le-tan/{{a.id}}">Chi tiết & phân công</a>
+{% elif mode=='tech' %}
+{% if not a.phieu_dich_vu %}
+<form method="post">{{token_field()}}<input type="hidden" name="id" value="{{a.id}}">
+{% if a.trang_thai.name=='DA_XAC_NHAN' %}<button class="btn" name="action" value="start">Bắt đầu</button>{% endif %}
+<label>Ghi chú dịch vụ<textarea name="notes" maxlength="2000"></textarea></label>
+<label>Phản hồi của khách<textarea name="feedback" maxlength="2000"></textarea></label>
+<button class="btn btn-primary" name="action" value="ticket">Hoàn thành & lập phiếu</button></form>
+{% else %}<div>Phiếu #{{a.phieu_dich_vu.id}} · {{a.phieu_dich_vu.ghi_chu or '—'}}<br>Phản hồi · {{a.phieu_dich_vu.phan_hoi_khach_hang or '—'}}</div>{% endif %}
+{% endif %}</section>
+{% else %}<p>Chưa có lịch phù hợp.</p>{% endfor %}
+{% endif %}
+</main>{% endblock %}

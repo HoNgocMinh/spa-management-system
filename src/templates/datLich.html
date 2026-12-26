@@ -1,9 +1,12 @@
-{% extends 'layout/base.html' %}
+{% extends 'layout/zen.html' %}
 
 {% block title %}Đặt lịch hẹn{% endblock %}
 
 {% block content %}
-<h1 class="text-success mt-3 mb-3">ĐẶT LỊCH HẸN SPA</h1>
+{% set statuses = {'DANG_CHO_XAC_NHAN':'Chờ xác nhận','DA_XAC_NHAN':'Đã xác nhận',
+'DANG_THUC_HIEN':'Đang thực hiện','HOAN_THANH':'Hoàn thành','DA_HUY':'Đã hủy','KHONG_DEN':'Không đến'} %}
+<div class="banner datLich"><h1>Đặt lịch hẹn</h1></div>
+<main class="wrap datLich">
 
 {% if booking_error %}
 <div class="alert alert-danger">{{ booking_error }}</div>
@@ -11,11 +14,12 @@
 
 {% if booking_receipt %}
 <div class="alert alert-success">
-  <h5 class="mb-2">Đặt lịch thành công! Mã phiếu: <strong>SPA-{{ booking_receipt.id }}</strong></h5>
+  <h5 class="mb-2">Đặt lịch thành công!</h5>
+  <div>Mã phiếu: <strong>SPA-{{ booking_receipt.id }}</strong></div>
   <div>Khách hàng: <strong>{{ booking_receipt.khach_hang.name }}</strong> ({{ booking_receipt.khach_hang.phone }})</div>
-  <div>Dịch vụ: <strong>{{ booking_receipt.dich_vu.name }}</strong> · {{ "{:,.0f}".format(booking_receipt.dich_vu.gia) }} VNĐ</div>
+  <div>Dịch vụ: <strong>{{ booking_receipt.dich_vu.name }}</strong> · {{ "{:,.0f}".format(booking_receipt.dich_vu.gia) }} ₫</div>
   <div>Thời gian: <strong>{{ booking_receipt.bat_dau.strftime('%H:%M %d/%m/%Y') }}</strong></div>
-  <div>Trạng thái: <strong>{{ booking_receipt.trang_thai.value }}</strong></div>
+  <div>Trạng thái: <strong>{{ statuses[booking_receipt.trang_thai.name] }}</strong></div>
 </div>
 {% endif %}
 
@@ -57,6 +61,8 @@
               </div>
               {% endfor %}
             </div>
+            <p id="slot-message" role="status"></p>
+            <script defer src="/static/zen/slots.js"></script>
           </div>
         </div>
 
@@ -96,10 +102,10 @@
   </div>
 
   <!-- Tra cứu lịch hẹn phía server -->
-  <div class="col-lg-4">
+  <div id="lookup" class="col-lg-4">
     <div class="card p-4">
-      <h4 class="text-success border-bottom pb-2 mb-3">Tra Cứu Lịch Hẹn</h4>
-      <form method="get" action="/dat-lich">
+      <h4 class="text-success border-bottom pb-2 mb-3">Tra cứu lịch hẹn</h4>
+      <form method="get" action="/dat-lich#lookup">
         <div class="mb-3">
           <label for="lookupInput" class="form-label">Số điện thoại hoặc mã phiếu</label>
           <input type="text" class="form-control" id="lookupInput" name="lookup"
@@ -113,7 +119,7 @@
         <div class="list-group mt-3 small">
           {% for item in lookup_results %}
           <div class="list-group-item">
-            <div class="fw-bold text-success">SPA-{{ item.id }} · {{ item.trang_thai.value }}</div>
+            <div class="fw-bold text-success">SPA-{{ item.id }} · {{ statuses[item.trang_thai.name] }}</div>
             <div>Khách: {{ item.khach_hang.name }} ({{ item.khach_hang.phone }})</div>
             <div>Dịch vụ: {{ item.dich_vu.name }}</div>
             <div>Giờ hẹn: {{ item.bat_dau.strftime('%H:%M %d/%m/%Y') }}</div>
@@ -130,4 +136,5 @@
     </div>
   </div>
 </div>
+</main>
 {% endblock %}

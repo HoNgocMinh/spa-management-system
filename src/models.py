@@ -58,6 +58,9 @@ class TaiKhoan(db.Model, UserMixin):
     khach_hang = relationship("KhachHang", back_populates="tai_khoan", uselist=False)
     nhan_vien = relationship("NhanVien", back_populates="tai_khoan", uselist=False)
 
+    def __str__(self):
+        return self.username
+
     def __repr__(self):
         return f"<TaiKhoan(id={self.id}, username={self.username}, vai_tro={self.vai_tro})>"
 
@@ -74,6 +77,9 @@ class KhachHang(db.Model):
     hoa_don = relationship("HoaDon", back_populates="khach_hang")
     tai_khoan = relationship("TaiKhoan", back_populates="khach_hang")
 
+    def __str__(self):
+        return self.name
+
     def __repr__(self):
         return f"<KhachHang(id={self.id}, name={self.name}, phone={self.phone})>"
 
@@ -87,6 +93,9 @@ class NhanVien(db.Model):
     phieu_lich_hen = relationship("PhieuLichHen", back_populates="nhan_vien_thuc_hien")
     phieu_dich_vu = relationship("PhieuDichVu", back_populates="nhan_vien_lap")
     tai_khoan = relationship("TaiKhoan", back_populates="nhan_vien", uselist=False)
+
+    def __str__(self):
+        return self.name
 
     def __repr__(self):
         return f"<NhanVien(id={self.id}, name={self.name}, tai_khoan_id={self.tai_khoan_id})>"
@@ -127,6 +136,9 @@ class DichVu(db.Model):
     phieu_dich_vu = relationship("PhieuDichVu", back_populates="dich_vu")
     chi_tiet_hoa_don = relationship("ChiTietHoaDon", back_populates="dich_vu")
     category = relationship("Category", back_populates="dich_vu")
+
+    def __str__(self):
+        return self.name
 
     def __repr__(self):
         return f"<DichVu(id={self.id}, name={self.name}, gia={self.gia}, thoi_luong={self.thoi_luong})>"
