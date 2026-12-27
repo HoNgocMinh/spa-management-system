@@ -2,12 +2,14 @@ from datetime import datetime, timedelta, timezone
 import os
 
 from flask import Flask
+from flask_babel import Babel
 from flask_sqlalchemy import SQLAlchemy
 from flask_login import LoginManager
 from pathlib import Path
 import cloudinary
 
 app = Flask(__name__)
+babel = Babel(app, default_locale="vi")
 app.config["SECRET_KEY"] = "mOFbTKUsDHpIN6HtxKJpNGnGW8rgsolObbLX9x+ITZo="
 
 app.config["SQLALCHEMY_DATABASE_URI"] = "mysql+mysqlconnector://root:root@localhost/spadb?charset=utf8mb4"

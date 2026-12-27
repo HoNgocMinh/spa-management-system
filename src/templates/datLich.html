@@ -15,7 +15,15 @@
   <div>Khách hàng: <strong>{{ booking_receipt.khach_hang.name }}</strong> ({{ booking_receipt.khach_hang.phone }})</div>
   <div>Dịch vụ: <strong>{{ booking_receipt.dich_vu.name }}</strong> · {{ "{:,.0f}".format(booking_receipt.dich_vu.gia) }} VNĐ</div>
   <div>Thời gian: <strong>{{ booking_receipt.bat_dau.strftime('%H:%M %d/%m/%Y') }}</strong></div>
-  <div>Trạng thái: <strong>{{ booking_receipt.trang_thai.value }}</strong></div>
+  <div>Trạng thái:
+    {% if item.trang_thai.value == 'DANG_CHO_XAC_NHAN' %}Đang chờ xác nhận...
+    {% elif item.trang_thai.value == 'DA_XAC_NHAN' %}Đã xác nhận
+    {% elif item.trang_thai.value == 'DANG_THUC_HIEN' %}Đang thực hiện
+    {% elif item.trang_thai.value == 'HOAN_THANH' %}Hoàn thành
+    {% elif item.trang_thai.value == 'DA_HUY' %}Đã hủy
+    {% elif item.trang_thai.value == 'KHONG_DEN' %}Không đến
+    {% else %}{{ item.trang_thai.value }}{% endif %}
+  </div>
 </div>
 {% endif %}
 
@@ -96,6 +104,7 @@
   </div>
 
   <!-- Tra cứu lịch hẹn phía server -->
+  {% if current_user.is_authenticated and current_user.vai_tro.value != 'KHACH_HANG' %}
   <div class="col-lg-4">
     <div class="card p-4">
       <h4 class="text-success border-bottom pb-2 mb-3">Tra Cứu Lịch Hẹn</h4>
@@ -113,7 +122,16 @@
         <div class="list-group mt-3 small">
           {% for item in lookup_results %}
           <div class="list-group-item">
-            <div class="fw-bold text-success">SPA-{{ item.id }} · {{ item.trang_thai.value }}</div>
+            <div class="fw-bold text-success">SPA-{{ item.id }}</div>
+            <div>Trạng thái:
+              {% if item.trang_thai.value == 'DANG_CHO_XAC_NHAN' %}Đang chờ xác nhận...
+              {% elif item.trang_thai.value == 'DA_XAC_NHAN' %}Đã xác nhận
+              {% elif item.trang_thai.value == 'DANG_THUC_HIEN' %}Đang thực hiện
+              {% elif item.trang_thai.value == 'HOAN_THANH' %}Hoàn thành
+              {% elif item.trang_thai.value == 'DA_HUY' %}Đã hủy
+              {% elif item.trang_thai.value == 'KHONG_DEN' %}Không đến
+              {% else %}{{ item.trang_thai.value }}{% endif %}
+            </div>
             <div>Khách: {{ item.khach_hang.name }} ({{ item.khach_hang.phone }})</div>
             <div>Dịch vụ: {{ item.dich_vu.name }}</div>
             <div>Giờ hẹn: {{ item.bat_dau.strftime('%H:%M %d/%m/%Y') }}</div>
@@ -130,4 +148,5 @@
     </div>
   </div>
 </div>
+{% endif %}
 {% endblock %}

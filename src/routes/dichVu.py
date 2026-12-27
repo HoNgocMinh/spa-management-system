@@ -11,7 +11,6 @@ from src.services.common import current_account, read_json, service_errors
 
 @app.route("/dich-vu")
 def trang_dich_vu():
-    """Hiển thị trang danh sách dịch vụ có lọc từ khóa, danh mục và phân trang."""
     kw = (request.args.get("kw") or "").strip()
     raw_cate = request.args.get("category_id")
     try:

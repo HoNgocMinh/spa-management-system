@@ -17,7 +17,6 @@ ALLOWED_FIELDS = {"name", "gia", "thoi_luong", "category_id", "description"}
 
 
 def service_stmt(kw: Optional[str] = None, cate_id: Optional[int] = None):
-    """Tạo câu truy vấn cơ sở lấy dịch vụ có lọc tùy chọn theo từ khóa và danh mục."""
     stmt = db.select(DichVu).join(DichVu.category)
     if kw and kw.strip():
         stmt = stmt.where(DichVu.name.ilike(f"%{kw.strip()}%"))
@@ -32,12 +31,7 @@ def load_categories() -> list[Category]:
     return list(db.session.scalars(stmt).all())
 
 
-def load_services(
-    kw: Optional[str] = None,
-    cate_id: Optional[int] = None,
-    page: int = 1,
-) -> list[DichVu]:
-    """Lấy danh sách dịch vụ có lọc và phân trang (kèm joinedload tránh N+1)."""
+def load_services(kw: Optional[str] = None, cate_id: Optional[int] = None, page: int = 1) -> list[DichVu]:
     page = max(1, page)
     page_size = app.config.get("PAGE_SIZE", 20)
     offset = (page - 1) * page_size
@@ -52,7 +46,6 @@ def load_services(
 
 
 def load_all_services() -> list[DichVu]:
-    """Lấy toàn bộ dịch vụ (không phân trang, dùng cho dropdown đặt lịch)."""
     stmt = (
         db.select(DichVu)
         .options(joinedload(DichVu.category))
@@ -62,18 +55,15 @@ def load_all_services() -> list[DichVu]:
 
 
 def count_services(kw: Optional[str] = None, cate_id: Optional[int] = None) -> int:
-    """Đếm tổng số dịch vụ khớp điều kiện lọc để tính số trang."""
     sub_query = service_stmt(kw=kw, cate_id=cate_id).subquery()
     return db.session.scalar(db.select(func.count()).select_from(sub_query)) or 0
 
 
 def get_service_by_id(service_id: int) -> Optional[DichVu]:
-    """Lấy chi tiết một dịch vụ theo ID."""
     return db.session.get(DichVu, service_id)
 
 
 def count_services_by_category():
-    """Thống kê số lượng dịch vụ theo từng danh mục cho trang quản trị."""
     return (
         db.session.query(Category.id, Category.name, func.count(DichVu.id))
         .outerjoin(DichVu, DichVu.category_id == Category.id)
@@ -84,7 +74,6 @@ def count_services_by_category():
 
 
 def dich_vu_to_dict(dich_vu: DichVu) -> dict:
-    """Chuyển object DichVu thành dict JSON."""
     return {
         "id": dich_vu.id,
         "name": dich_vu.name,
@@ -96,9 +85,7 @@ def dich_vu_to_dict(dich_vu: DichVu) -> dict:
 
 
 def kiem_tra_du_lieu_dich_vu(data: dict) -> dict:
-    """Kiểm tra từng trường dữ liệu dịch vụ bằng if/else đơn giản."""
     cleaned = {}
-
     if "name" in data:
         raw_name = data["name"]
         if not isinstance(raw_name, str) or not 1 <= len(raw_name.strip()) <= 100:
@@ -138,7 +125,6 @@ def kiem_tra_du_lieu_dich_vu(data: dict) -> dict:
 
 
 def create_service(data: dict) -> dict:
-    """Kiểm tra đủ trường bắt buộc, validate bằng if/else và lưu dịch vụ mới."""
     missing = REQUIRED_FIELDS - set(data)
     if missing:
         raise BookingError("MISSING_FIELDS", f"Thiếu trường: {', '.join(sorted(missing))}.")
@@ -152,7 +138,6 @@ def create_service(data: dict) -> dict:
 
 
 def update_service(dich_vu_id: int, data: dict) -> dict:
-    """Cập nhật các trường được gửi lên của một dịch vụ."""
     if not data:
         raise BookingError("EMPTY_BODY", "Cần gửi ít nhất một trường để cập nhật.")
     dich_vu = db.session.get(DichVu, dich_vu_id)
