@@ -15,10 +15,7 @@
 <a href="/dat-lich">Đặt lịch</a>
 {% if current_user.is_authenticated %}
 <a href="/profile">Tài khoản</a>
-{% if current_user.vai_tro.value == 'ADMIN' %}<a href="/admin/">Quản trị</a>{% elif current_user.vai_tro.value=="THU_NGAN" %}<a href="/admin/billing/">Hóa đơn</a>
-{% elif current_user.vai_tro.name=="LE_TAN" %}<a href="/le-tan">Lễ tân</a>
-{% elif current_user.vai_tro.name=="KY_THUAT_VIEN" %}<a href="/ky-thuat">Lịch phân công</a>
-{% elif current_user.vai_tro.name=="KHACH_HANG" %}<a href="/lich-su">Lịch của tôi</a>{% endif %}
+{% for label,href in menu() %}<a href="{{href}}">{{label}}</a>{% endfor %}
 <a href="/logout">Đăng xuất</a>
 {% else %}
 <a href="/login">Đăng nhập</a>
