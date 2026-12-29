@@ -1,5 +1,6 @@
-"""Nghiệp vụ lập hóa đơn, xem chi tiết hóa đơn và ghi nhận thanh toán."""
+"""Nghiệp vụ lập hóa đơn, mã giảm giá, xem chi tiết hóa đơn và ghi nhận thanh toán."""
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+import os
 
 from src import CURR_TZ, db, time_now
 from src.models import (
@@ -46,12 +47,53 @@ def hoa_don_to_dict(hd: HoaDon) -> dict:
     }
 
 
+def coupon_rates() -> dict[str, str]:
+    """Đọc danh sách mã giảm giá từ biến môi trường SPA_COUPONS (mặc định dev: AN10/AN20)."""
+    default = "" if os.getenv("DATABASE_URL") else "AN10:10,AN20:20"
+    return {
+        k.strip().upper(): v.strip()
+        for pair in os.getenv("SPA_COUPONS", default).split(",")
+        if ":" in pair
+        for k, v in [pair.split(":", 1)]
+        if k.strip()
+    }
+
+
+def _validate_discount_rate(raw_rate, max_rate: Decimal) -> Decimal:
+    if raw_rate is None:
+        return Decimal("0")
+    if isinstance(raw_rate, bool) or not isinstance(raw_rate, (int, str)):
+        raise BookingError("INVALID_DISCOUNT", "ty_le_giam_gia phải là số hoặc chuỗi số.")
+    text = str(raw_rate).strip()
+    if not text:
+        raise BookingError("INVALID_DISCOUNT", "ty_le_giam_gia không được để trống.")
+    try:
+        rate = Decimal(text)
+    except InvalidOperation:
+        raise BookingError("INVALID_DISCOUNT", "ty_le_giam_gia không đúng định dạng số.") from None
+    if not rate.is_finite() or rate < 0 or rate > HUNDRED or rate.as_tuple().exponent < -2:
+        raise BookingError("INVALID_DISCOUNT", "ty_le_giam_gia phải nằm trong khoảng 0–100 (tối đa 2 số lẻ).")
+    if rate > max_rate:
+        raise BookingError("DISCOUNT_EXCEEDED", f"Tỷ lệ giảm giá không được vượt quá {max_rate}%.")
+    return rate
+
+
+def check_coupon(raw_code) -> Decimal:
+    value = coupon_rates().get(str(raw_code).strip().upper())
+    if not value:
+        raise BookingError("INVALID_CODE", "Mã giảm giá không hợp lệ.")
+    quy_dinh = db.session.scalar(db.select(QuyDinh).where(QuyDinh.singleton.is_(True)))
+    if quy_dinh is None:
+        raise BookingError("SETTINGS_REQUIRED", "Chưa có cấu hình quy định.", 409)
+    limit = min(Decimal("20"), Decimal(quy_dinh.ty_le_giam_gia_toi_da))
+    return _validate_discount_rate(value, limit)
+
+
 def create_invoice(account: TaiKhoan, data: dict) -> dict:
-    """Kiểm tra dữ liệu bằng if/else, khóa phiếu theo thứ tự ID, tính tiền và lưu hóa đơn."""
+    """Kiểm tra dữ liệu/mã giảm giá, khóa phiếu theo thứ tự ID, tính tiền và lưu hóa đơn."""
     if db.engine.dialect.name == "mysql":
         db.session.connection(execution_options={"isolation_level": "READ COMMITTED"})
 
-    # 1. Kiểm tra danh sách chi tiết gửi lên
     raw_items = data.get("chi_tiet")
     if not isinstance(raw_items, list) or not raw_items:
         raise BookingError("INVALID_ITEMS", "chi_tiet phải là danh sách có ít nhất 1 dòng.")
@@ -67,35 +109,29 @@ def create_invoice(account: TaiKhoan, data: dict) -> dict:
         seen_ids.add(ticket_id)
         checked_items.append((ticket_id, item.get("ty_le_giam_gia")))
 
-    # 2. Đọc VAT và mức giảm giá tối đa từ bảng QuyDinh
     quy_dinh = db.session.scalar(db.select(QuyDinh).where(QuyDinh.singleton.is_(True)))
     if quy_dinh is None:
         raise BookingError("SETTINGS_REQUIRED", "Chưa có cấu hình quy định.", 409)
     vat_rate = Decimal(quy_dinh.ty_le_vat)
-    max_discount = Decimal(quy_dinh.ty_le_giam_gia_toi_da)
+    max_discount = min(Decimal("20"), Decimal(quy_dinh.ty_le_giam_gia_toi_da))
 
-    # 3. Kiểm tra tỷ lệ giảm giá của từng dòng bằng if/else
-    items_with_rate = []
-    for ticket_id, raw_rate in checked_items:
-        if raw_rate is None:
-            rate = Decimal("0")
-        elif isinstance(raw_rate, bool) or not isinstance(raw_rate, (int, str)):
-            raise BookingError("INVALID_DISCOUNT", "ty_le_giam_gia phải là số hoặc chuỗi số.")
-        else:
-            text = str(raw_rate).strip()
-            if not text:
-                raise BookingError("INVALID_DISCOUNT", "ty_le_giam_gia không được để trống.")
-            try:
-                rate = Decimal(text)
-            except InvalidOperation:
-                raise BookingError("INVALID_DISCOUNT", "ty_le_giam_gia không đúng định dạng số.") from None
-            if not rate.is_finite() or rate < 0 or rate > HUNDRED or rate.as_tuple().exponent < -2:
-                raise BookingError("INVALID_DISCOUNT", "ty_le_giam_gia phải nằm trong khoảng 0–100 (tối đa 2 số lẻ).")
-            if rate > max_discount:
-                raise BookingError("DISCOUNT_EXCEEDED", f"Tỷ lệ giảm giá không được vượt quá {max_discount}%.")
-        items_with_rate.append((ticket_id, rate))
+    code = data.get("ma_giam_gia", "")
+    if not isinstance(code, str):
+        raise BookingError("INVALID_CODE", "Mã giảm giá không hợp lệ.")
+    code = code.upper().strip()
+    if code:
+        rates = coupon_rates()
+        if code not in rates:
+            raise BookingError("INVALID_CODE", "Mã giảm giá không hợp lệ.")
+        if any(_validate_discount_rate(rate, max_discount) for _, rate in checked_items):
+            raise BookingError("INVALID_CODE", "Không cộng dồn mã và giảm giá thủ công.")
+        checked_items = [(ticket_id, rates[code]) for ticket_id, _ in checked_items]
 
-    # 4. Khóa các phiếu dịch vụ theo thứ tự ID tăng dần để tránh deadlock
+    items_with_rate = [
+        (ticket_id, _validate_discount_rate(raw_rate, max_discount))
+        for ticket_id, raw_rate in checked_items
+    ]
+
     ordered_ids = sorted(ticket_id for ticket_id, _ in items_with_rate)
     tickets = db.session.execute(
         db.select(PhieuDichVu)
@@ -183,7 +219,7 @@ def create_invoice(account: TaiKhoan, data: dict) -> dict:
 
 
 def get_invoice_detail(account: TaiKhoan, hoa_don_id: int) -> dict:
-    """Xem chi tiết hóa đơn: cho phép thu ngân hoặc chính khách hàng sở hữu hóa đơn."""
+    """Xem chi tiết hóa đơn: thu ngân, quản trị hoặc chính khách hàng sở hữu."""
     hoa_don = db.session.get(HoaDon, hoa_don_id)
     if hoa_don is None:
         raise BookingError("INVOICE_NOT_FOUND", "Không tìm thấy hóa đơn.", 404)
@@ -194,7 +230,7 @@ def get_invoice_detail(account: TaiKhoan, hoa_don_id: int) -> dict:
 
 
 def pay_invoice(hoa_don_id: int, data: dict) -> dict:
-    """Ghi nhận thanh toán hóa đơn một lần duy nhất trong transaction."""
+    """Ghi nhận thanh toán hóa đơn một lần duy nhất (atomic conditional update)."""
     if db.engine.dialect.name == "mysql":
         db.session.connection(execution_options={"isolation_level": "READ COMMITTED"})
 
@@ -218,10 +254,17 @@ def pay_invoice(hoa_don_id: int, data: dict) -> dict:
     paid_at = time_now()
     if paid_at < hoa_don.ngay_lap:
         paid_at = hoa_don.ngay_lap
-    hoa_don.phuong_thuc_thanh_toan = method
-    hoa_don.thanh_toan_luc = paid_at
-    hoa_don.trang_thai_thanh_toan = TrangThaiThanhToan.DA_THANH_TOAN
-
+    updated = HoaDon.query.filter_by(
+        id=hoa_don.id,
+        trang_thai_thanh_toan=TrangThaiThanhToan.CHUA_THANH_TOAN,
+    ).update(dict(
+        phuong_thuc_thanh_toan=method,
+        thanh_toan_luc=paid_at,
+        trang_thai_thanh_toan=TrangThaiThanhToan.DA_THANH_TOAN,
+    ))
+    if not updated:
+        raise BookingError("INVOICE_ALREADY_PAID", "Hóa đơn đã được thanh toán.", 409)
+    db.session.refresh(hoa_don)
     db.session.flush()
     result = hoa_don_to_dict(hoa_don)
     db.session.commit()

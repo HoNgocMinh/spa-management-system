@@ -1,0 +1,18 @@
+.bill-filter,.ticket,.receipt summary{display:flex;align-items:center;flex-wrap:wrap;gap:14px;padding:18px 0}
+.bill-filter .form-control{width:auto;max-width:100%}
+.bill-filter input.form-control{flex:1;min-width:min(280px,100%)}
+.receipt,.ticket{border-top:1px solid var(--line)}
+.receipt summary{display:grid;grid-template-columns:1fr 1.5fr 1fr 1fr 20px;cursor:pointer}
+.receipt summary:after{content:"＋"}
+.receipt[open] summary:after{content:"−"}
+.receipt summary:hover{background:var(--sand)}
+.paid{color:#316043}
+.due{color:#8d5421}
+.invoice-body{background:var(--sand);padding:12px 5%}
+.invoice-body .entry{gap:16px}
+.billing dialog{width:min(740px,94vw);background:#fcfbf8;color:var(--ink);border:0;padding:4%;max-height:85vh}
+.billing dialog::backdrop{background:#30241480}
+.ticket{justify-content:space-between}
+.ticket input[type=number]{width:80px}
+.billing h3{margin:24px 0 12px}
+@media(max-width:720px){.receipt summary{grid-template-columns:1fr 1fr;overflow-wrap:anywhere}.receipt summary:after{display:none}.bill-filter{gap:8px}}

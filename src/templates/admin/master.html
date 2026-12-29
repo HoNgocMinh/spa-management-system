@@ -1,0 +1,26 @@
+{% extends admin_base_template %}
+{% import 'admin/layout.html' as layout with context %}
+{% block head_tail %}{{super()}}<link rel="stylesheet" href="/static/zen/admin.css"><link rel="stylesheet" href="/static/zen/type.css">{% endblock %}
+{% block page_body %}
+<header class="mast">
+<a class="brand" href="{{'/admin/' if current_user.vai_tro.name=='ADMIN' else '/admin/billing/'}}">An Spa</a>
+<a href="/">Xem website ↗</a>
+<a href="/logout">Đăng xuất</a>
+</header>
+<nav class="links" aria-label="Quản trị">
+{% if current_user.vai_tro.name=="ADMIN" %}<a href="/le-tan">Lễ tân</a>{% endif %}
+{% for key,label in [('admin','Tổng quan'),('phieulichhen','Lịch hẹn'),('khachhang','Khách hàng'),('dichvu','Dịch vụ'),('category','Danh mục'),('nhanvien','Nhân viên'),('taikhoan','Tài khoản'),('quydinh','Quy định'),('billing','Hóa đơn'),('statsview','Thống kê')] if current_user.vai_tro.value=='ADMIN' or key=='billing' %}
+<a href="/admin/{{key+'/' if key!='admin' else ''}}" {% if admin_view.endpoint==key %}aria-current="page"{% endif %}>{{label}}</a>
+{% endfor %}
+</nav>
+<div class="cover {{admin_view.endpoint}}">
+<small>Quản trị &nbsp; / &nbsp; {{today.strftime('%d.%m.%Y') if today else 'An Spa'}}</small>
+<h1>{{admin_view.name}}</h1>
+{% if admin_view.endpoint=='admin' %}<p>Chào {{current_user.name}}. Bạn có {{metrics[1][1]}} lịch hẹn chờ xác nhận.</p>{% endif %}
+</div>
+<main>
+{{layout.messages()}}
+{% set render_ctx = h.resolve_ctx() %}
+{% block body %}{% endblock %}
+</main>
+{% endblock %}

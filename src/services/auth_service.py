@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Optional
 
 import cloudinary.uploader
+from werkzeug.security import check_password_hash, generate_password_hash
 
 from src import db
 from src.models import TaiKhoan
@@ -18,14 +19,20 @@ def hash_md5(password: str) -> str:
 
 
 def authenticate(username: str, password: str) -> Optional[TaiKhoan]:
+    """Xác thực đăng nhập; hỗ trợ tài khoản MD5 cũ (32 ký tự) và tự nâng cấp sang Werkzeug hash."""
     if not username or not password:
         return None
-    password_hash = hash_md5(password)
-    stmt = db.select(TaiKhoan).where(
-        TaiKhoan.username == username.strip(),
-        TaiKhoan.password_hash == password_hash,
-    )
-    return db.session.scalar(stmt)
+    user = db.session.scalar(db.select(TaiKhoan).where(TaiKhoan.username == username.strip()))
+    if not user:
+        return None
+    password = password.strip()
+    if len(user.password_hash) == 32:
+        if user.password_hash != hash_md5(password):
+            return None
+        user.password_hash = generate_password_hash(password)
+        db.session.commit()
+        return user
+    return user if check_password_hash(user.password_hash, password) else None
 
 
 def get_user_by_id(user_id: int) -> Optional[TaiKhoan]:
@@ -35,15 +42,14 @@ def get_user_by_id(user_id: int) -> Optional[TaiKhoan]:
 def check_existing_username(username: str) -> Optional[TaiKhoan]:
     if not username:
         return None
-    stmt = db.select(TaiKhoan).where(TaiKhoan.username == username.strip())
-    return db.session.scalar(stmt)
+    return db.session.scalar(db.select(TaiKhoan).where(TaiKhoan.username == username.strip()))
 
 
 def add_user(name: str, username: str, password: str, avatar=None) -> TaiKhoan:
     user = TaiKhoan(
         name=name.strip(),
         username=username.strip(),
-        password_hash=hash_md5(password),
+        password_hash=generate_password_hash(password.strip()),
     )
     if avatar and getattr(avatar, "filename", ""):
         result = cloudinary.uploader.upload(avatar)

@@ -1,6 +1,6 @@
 import math
 
-from flask import flash, redirect, render_template, request
+from flask import flash, redirect, render_template, request, session
 from flask_login import current_user, login_required, login_user, logout_user
 
 from src import app, db, login_manager
@@ -19,7 +19,7 @@ def _parse_positive_int(raw, default=None):
 
 @app.route("/")
 def index():
-    """Hiển thị trang chủ kèm danh sách dịch vụ có lọc và phân trang."""
+    """Hiển thị trang chủ hoặc danh sách dịch vụ có lọc và phân trang."""
     kw = (request.args.get("kw") or "").strip()
     cate_id = _parse_positive_int(request.args.get("category_id"))
     page = _parse_positive_int(request.args.get("page"), default=1)
@@ -30,7 +30,7 @@ def index():
     pages = max(1, math.ceil(total / page_size))
 
     return render_template(
-        "index.html",
+        "dichVu.html" if kw or cate_id or page > 1 or request.args.get("catalog") else "index.html",
         services=services,
         pages=pages,
         current_page=page,
@@ -47,22 +47,30 @@ def login():
 
 @app.route("/login", methods=["POST"])
 def process_login():
-    """Xử lý đăng nhập và chuyển hướng an toàn về next_url, /admin hoặc /."""
-    username = request.form.get("username")
-    password = request.form.get("password")
+    """Xử lý đăng nhập, đồng bộ session và chuyển hướng theo vai trò."""
+    username = request.form.get("username", "").strip()
+    password = request.form.get("password", "")
     next_url = request.args.get("next")
 
-    if next_url and not next_url.startswith("/"):
+    if next_url and (not next_url.startswith("/") or next_url.startswith("//") or chr(92) in next_url):
         next_url = None
 
     user = auth_service.authenticate(username, password)
     if not user:
         flash("Tài khoản hoặc mật khẩu không chính xác! Vui lòng kiểm tra lại!", category="danger")
-        return redirect(next_url or "/login")
+        return redirect("/login")
 
     login_user(user)
+    session["tai_khoan_id"] = user.id
+
     if next_url:
         return redirect(next_url)
+    if user.vai_tro == VaiTro.LE_TAN:
+        return redirect("/le-tan")
+    if user.vai_tro == VaiTro.KY_THUAT_VIEN:
+        return redirect("/ky-thuat")
+    if user.vai_tro == VaiTro.THU_NGAN:
+        return redirect("/admin/billing/")
     if user.vai_tro == VaiTro.ADMIN:
         return redirect("/admin")
     return redirect("/")
@@ -70,7 +78,8 @@ def process_login():
 
 @app.route("/logout")
 def process_logout():
-    """Đăng xuất người dùng hiện tại."""
+    """Đăng xuất người dùng hiện tại và xóa session API."""
+    session.pop("tai_khoan_id", None)
     logout_user()
     return redirect("/login")
 
@@ -84,23 +93,27 @@ def register_view():
 @app.route("/register", methods=["POST"])
 def process_register():
     """Xử lý đăng ký tài khoản mới."""
-    password = request.form.get("password")
-    username = request.form.get("username")
+    password = request.form.get("password", "")
+    username = request.form.get("username", "").strip()
     confirm = request.form.get("confirm")
 
-    if not password or not confirm or password != confirm:
+    if not username or not request.form.get("name", "").strip() or not password.strip():
+        flash("Vui lòng nhập đủ thông tin.", category="danger")
+    elif password != confirm:
         flash("Mật khẩu không khớp!", category="danger")
     elif auth_service.check_existing_username(username) is not None:
         flash("Tên đăng nhập đã tồn tại!", category="danger")
     else:
         data = request.form.copy()
+        data["username"] = username
         del data["confirm"]
         avatar = request.files.get("avatar")
 
         try:
             auth_service.add_user(**data, avatar=avatar)
-        except Exception as ex:
-            flash(f"Hệ thống lỗi!\nLỗi: {str(ex)}", category="danger")
+        except Exception:
+            db.session.rollback()
+            flash("Không thể tạo tài khoản. Vui lòng thử lại.", category="danger")
         else:
             return redirect("/login")
 

@@ -8,7 +8,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
 
 from src import app, db
-from src.models.models import (
+from src.models import (
     Category, DichVu, KhachHang, NhanVien, PhieuLichHen,
     QuyDinh, TaiKhoan, TrangThaiDatLich, VaiTro,
 )
@@ -52,20 +52,20 @@ class DatLichFlowTestCase(unittest.TestCase):
         # Quy định mặc định: 5 khách/ngày/KTV
         db.session.add(QuyDinh(singleton=True, gioi_han_khach_ngay_nvien=5))
 
-        cat = Category(name="Massage", dang_hoat_dong=True)
+        cat = Category(name="Massage")
         db.session.add(cat)
         db.session.flush()
         self.dv = DichVu(
             name="Massage Body 60p", gia=Decimal("320000"),
-            thoi_luong=60, category_id=cat.id, dang_hoat_dong=True,
+            thoi_luong=60, category_id=cat.id,
         )
         db.session.add(self.dv)
 
         # Tài khoản khách hàng 1 & 2
-        tk_kh1 = TaiKhoan(username="kh1", password_hash="x", vai_tro=VaiTro.KHACH_HANG)
-        tk_kh2 = TaiKhoan(username="kh2", password_hash="x", vai_tro=VaiTro.KHACH_HANG)
-        tk_lt = TaiKhoan(username="letan", password_hash="x", vai_tro=VaiTro.LE_TAN)
-        tk_ktv1 = TaiKhoan(username="ktv1", password_hash="x", vai_tro=VaiTro.KY_THUAT_VIEN)
+        tk_kh1 = TaiKhoan(name="Test", username="kh1", password_hash="x", vai_tro=VaiTro.KHACH_HANG)
+        tk_kh2 = TaiKhoan(name="Test", username="kh2", password_hash="x", vai_tro=VaiTro.KHACH_HANG)
+        tk_lt = TaiKhoan(name="Test", username="letan", password_hash="x", vai_tro=VaiTro.LE_TAN)
+        tk_ktv1 = TaiKhoan(name="Test", username="ktv1", password_hash="x", vai_tro=VaiTro.KY_THUAT_VIEN)
         db.session.add_all([tk_kh1, tk_kh2, tk_lt, tk_ktv1])
         db.session.flush()
 
@@ -75,7 +75,7 @@ class DatLichFlowTestCase(unittest.TestCase):
 
         kh1 = KhachHang(tai_khoan_id=tk_kh1.id, name="Tran Mai", phone="0901111111", email="mai@example.com")
         kh2 = KhachHang(tai_khoan_id=tk_kh2.id, name="Le Hoa", phone="0902222222", email="hoa@example.com")
-        ktv1 = NhanVien(tai_khoan_id=tk_ktv1.id, name="KTV Lan", phone="0903333333", dang_hoat_dong=True)
+        ktv1 = NhanVien(tai_khoan_id=tk_ktv1.id, name="KTV Lan", phone="0903333333")
         db.session.add_all([kh1, kh2, ktv1])
         db.session.commit()
 
@@ -221,6 +221,231 @@ class DatLichFlowTestCase(unittest.TestCase):
         # Khách hàng không có quyền lập hóa đơn (chỉ THU_NGAN) -> 403
         res_hd = self.client.post("/api/v1/hoa-don", json={})
         self.assertEqual(res_hd.status_code, 403)
+
+
+    def test_web_account(self):
+        data = dict(name="An", username="an", password="example", confirm="example")
+        self.assertEqual(self.client.post("/register", data=data).location, "/login")
+        duplicate = self.client.post("/register", data=data, follow_redirects=True)
+        self.assertIn("đã tồn tại", duplicate.text)
+        invalid = self.client.post("/login", data=dict(username="an", password="bad"), follow_redirects=True)
+        self.assertIn("không chính xác", invalid.text)
+        result = self.client.post("/login", data=data, follow_redirects=True)
+        self.assertIn("Đăng xuất", result.text)
+        self.assertEqual(self.client.get("/logout").location, "/login")
+
+    def test_web_booking(self):
+        self.assertIn("Massage Body", self.client.get("/dich-vu?kw=Massage").text)
+        form = dict(dich_vu_id=self.dv_id, customer_phone="0901234567",
+                    customer_name="An", time_slot="14:00",
+                    booking_date=(now_vn().date() + timedelta(days=1)).isoformat())
+        result = self.client.post("/dat-lich", data=form)
+        self.assertIn("Đặt lịch thành công", result.text)
+        self.assertIn("SPA-1", self.client.get("/dat-lich?lookup=0901234567").text)
+
+
+    def test_admin_access_and_pages(self):
+        self.assertEqual(self.client.get("/admin/").status_code, 302)
+        from src import dao
+        dao.add_user("Test", "manager", "test", None)
+        user = dao.check_existing_username("manager")
+        self.client.post("/login", data=dict(username="manager", password="test"))
+        self.assertEqual(self.client.get("/admin/").status_code, 403)
+        user.vai_tro = VaiTro.ADMIN
+        db.session.commit()
+        for key in ("", "category/", "dichvu/", "taikhoan/", "nhanvien/",
+                    "khachhang/", "phieulichhen/", "quydinh/", "statsview/"):
+            response = self.client.get("/admin/" + key)
+            self.assertEqual(response.status_code, 200)
+            self.assertIn("zen/admin.css", response.text)
+
+    def test_admin_save(self):
+        from src import dao
+        dao.add_user("Test", "manager", "test", None)
+        user = dao.check_existing_username("manager")
+        user.vai_tro = VaiTro.ADMIN
+        db.session.commit()
+        self.client.post("/login", data=dict(username="manager", password="test"))
+        res = self.client.post("/admin/taikhoan/new/", data=dict(
+            name="An", username="an", password="example", vai_tro="KHACH_HANG", avatar=""))
+        self.assertEqual(res.status_code, 302)
+        self.assertEqual(dao.authenticate("an","example").vai_tro, VaiTro.KHACH_HANG)
+        rule = QuyDinh.query.first()
+        res = self.client.post("/admin/quydinh/edit/?id=" + str(rule.id), data=dict(
+            ty_le_vat=10, gioi_han_khach_ngay_nvien=6, ty_le_giam_gia_toi_da=15))
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(rule.gioi_han_khach_ngay_nvien,5)
+        res = self.client.post("/admin/quydinh/edit/?id=" + str(rule.id), data=dict(
+            ty_le_vat=10, gioi_han_khach_ngay_nvien=4, ty_le_giam_gia_toi_da=15))
+        self.assertEqual(res.status_code,302)
+        self.assertEqual(rule.updated_by_id, user.id)
+
+
+    def test_paid_revenue(self):
+        from src.models import (HoaDon, PhieuDichVu, ChiTietHoaDon,
+            TrangThaiThanhToan, PhuongThucThanhToan)
+        from src.reports import annual_report
+        from src import dao
+        def invoice(amount, paid_at=None):
+            bill = HoaDon(khach_hang_id=self.kh1_id, nguoi_lap_id=self.tk_lt_id,
+                          ngay_lap=datetime(2023, 12, 1), tong_tien_dich_vu=amount, tong_tien=amount)
+            if paid_at:
+                bill.trang_thai_thanh_toan = TrangThaiThanhToan.DA_THANH_TOAN
+                bill.phuong_thuc_thanh_toan = PhuongThucThanhToan.TIEN_MAT
+                bill.thanh_toan_luc = paid_at
+            db.session.add(bill)
+            return bill
+
+        bill = invoice(640000, datetime(2024, 1, 1))
+        invoice(320000, datetime(2025, 1, 1))
+        invoice(900000)
+        for day in (2, 3):
+            start = datetime(2023, 12, day, 10)
+            booking = PhieuLichHen(khach_hang_id=self.kh1_id, dich_vu_id=self.dv_id,
+                bat_dau=start, ket_thuc=start+timedelta(hours=1))
+            slip = PhieuDichVu(lich_hen=booking, dich_vu_id=self.dv_id, nguoi_lap_id=self.ktv1_id,
+                thoi_luong=60, gia_dich_vu=320000, hoan_thanh_luc=booking.ket_thuc)
+            db.session.add(ChiTietHoaDon(hoa_don=bill, phieu_dich_vu=slip,
+                dich_vu_id=self.dv_id, ten_dich_vu=self.dv.name, don_gia=320000,
+                ty_le_vat=0, thanh_tien=320000))
+        db.session.commit()
+        report = annual_report(2024)
+        self.assertEqual(report["amounts"], [640000] + [0]*11)
+        self.assertEqual(report["invoices"], 1)
+        self.assertEqual(report["visits"], 2)
+        self.assertEqual(annual_report(2025)["total"], 320000)
+        january = annual_report(2024, month=1)
+        self.assertEqual(january["amounts"], [640000] + [0]*30)
+        self.assertEqual(january["visits"], 2)
+        february = annual_report(2024, month=2)
+        self.assertEqual(february["amounts"], [0]*29)
+        self.assertEqual(february["visits"], 0)
+        self.assertEqual(annual_report(2024, month=12)["total"], 0)
+        self.assertEqual(len(annual_report(2024, True)["amounts"]), 12)
+        self.assertEqual(HoaDon.query.count(), 3)
+
+
+    def test_cashier_billing(self):
+        from src.reports import annual_report
+        from src.models import PhieuDichVu
+        start = now_vn() - timedelta(hours=2)
+        booking = PhieuLichHen(khach_hang_id=self.kh1_id, dich_vu_id=self.dv_id,
+            nhan_vien_thuc_hien_id=self.ktv1_id, bat_dau=start, ket_thuc=start+timedelta(hours=1),
+            trang_thai=TrangThaiDatLich.HOAN_THANH)
+        db.session.add(booking)
+        db.session.commit()
+        self.assertEqual(self.client.get('/admin/billing/').status_code, 302)
+        self.login_as(self.tk_kh1_id)
+        self.assertEqual(self.client.post('/api/v1/hoa-don',json={}).status_code,403)
+        from src import dao
+        dao.add_user("Lan", "cash", "sample", None)
+        dao.check_existing_username("cash").vai_tro = VaiTro.THU_NGAN
+        db.session.commit()
+        self.client.post('/login',data=dict(username='cash',password='sample'))
+        self.assertEqual(self.client.get('/admin/billing/').status_code,200)
+        url = '/admin/billing/ticket/?id=' + str(booking.id)
+        self.assertEqual(self.client.post(url,json={}).status_code,201)
+        self.assertEqual(self.client.post(url,json={}).status_code,409)
+        payload = dict(chi_tiet=[dict(phieu_dich_vu_id=PhieuDichVu.query.one().id,ty_le_giam_gia="10")])
+        created = self.client.post('/api/v1/hoa-don',json=payload)
+        self.assertEqual(created.status_code,201)
+        self.assertEqual(self.client.post('/api/v1/hoa-don',json=payload).status_code,409)
+        self.assertEqual(annual_report()['total'],0)
+        pay = '/api/v1/hoa-don/' + str(created.json['data']['id']) + '/thanh-toan'
+        data = dict(phuong_thuc_thanh_toan='VI_DIEN_TU')
+        self.assertEqual(self.client.post(pay,json=data).status_code,200)
+        self.assertEqual(self.client.post(pay,json=data).status_code,409)
+        self.assertEqual(annual_report()['total'],316800)
+        self.assertEqual(annual_report()['visits'],1)
+        self.assertIn("Ví điện tử", self.client.get('/admin/billing/').text)
+
+
+    def test_web_overlap_and_cancellation(self):
+        day = (now_vn().date()+timedelta(days=3)).isoformat()
+        data = dict(dich_vu_id=self.dv_id, booking_date=day, time_slot="13:30",
+                    customer_name="Mai", customer_phone="0901234000")
+        def post(**changes):
+            return self.client.post("/dat-lich",data={**data,**changes}).text
+        self.assertIn("Đặt lịch thành công",post())
+        self.assertIn("Bạn đã có lịch",post())
+        self.assertIn("Khung giờ đã có người đặt",post(customer_phone="0901234001",time_slot="14:00"))
+        self.assertEqual(PhieuLichHen.query.count(),1)
+        self.assertIsNone(KhachHang.query.filter_by(phone="0901234001").first())
+        uri = f"/dat-lich/khung-gio?service={self.dv_id}&date={day}"
+        self.assertEqual(self.client.get(uri).json["unavailable"],["13:30","14:00"])
+        booking = PhieuLichHen.query.one()
+        booking.trang_thai = TrangThaiDatLich.DA_HUY
+        db.session.commit()
+        self.assertEqual(self.client.get(uri).json["unavailable"],[])
+        self.dv.thoi_luong=90
+        db.session.commit()
+        self.assertIn("Đặt lịch thành công",post(time_slot="09:00"))
+        self.assertIn("Đặt lịch thành công",post(time_slot="10:30"))
+
+
+    def test_staff_and_export(self):
+        from src import dao
+        from src.models import PhieuDichVu
+        from werkzeug.security import generate_password_hash
+        from io import BytesIO
+        from openpyxl import load_workbook
+        password = generate_password_hash("test")
+        for user in TaiKhoan.query.all():
+            user.password_hash=password
+        db.session.add(TaiKhoan(name="Admin",username="owner",password_hash=password,vai_tro=VaiTro.ADMIN))
+        db.session.commit()
+        def login(name):
+            self.client.get("/logout")
+            self.client.post("/login",data=dict(username=name,password="test"))
+            # This test keeps an application context across requests.
+            from flask import g
+            g.pop("_login_user",None)
+        def post(url,**data):
+            self.assertEqual(self.client.get(url).status_code,200)
+            with self.client.session_transaction() as sess:
+                data["token"]=sess["desk_token"]
+            return self.client.post(url,data=data,follow_redirects=True)
+        login("kh1")
+        day = (now_vn().date()+timedelta(days=3)).isoformat()
+        res=self.client.post("/dat-lich",data=dict(customer_name="Tran Mai",customer_phone="0901111111",
+            dich_vu_id=self.dv_id,booking_date=day,time_slot="09:00"))
+        self.assertIn("Đặt lịch thành công",res.text)
+        self.assertIn("SPA-1",self.client.get("/lich-su").text)
+        login("kh2")
+        self.assertNotIn("SPA-1",self.client.get("/lich-su").text)
+        self.assertEqual(self.client.get("/le-tan").status_code,403)
+        login("letan")
+        self.assertIn("SPA-1",self.client.get("/le-tan").text)
+        post("/le-tan/1",action="save",tech=self.ktv1_id,service=self.dv_id,start=day+"T09:00")
+        self.assertEqual(db.session.get(PhieuLichHen,1).trang_thai,TrangThaiDatLich.DA_XAC_NHAN)
+        post("/le-tan",name="Hoa",phone="0905555555",service=self.dv_id,day=day,slot="15:00")
+        self.assertEqual(db.session.get(PhieuLichHen,2).nguon_dat.name,"TAI_QUAY")
+        res=post("/le-tan/2",action="save",tech=self.ktv1_id,service=self.dv_id,start=day+"T09:30")
+        self.assertIn("trùng giờ",res.text)
+        rule=QuyDinh.query.one()
+        rule.gioi_han_khach_ngay_nvien=1
+        db.session.commit()
+        res=post("/le-tan/2",action="save",tech=self.ktv1_id,service=self.dv_id,start=day+"T15:00")
+        self.assertIn("đủ 1 khách",res.text)
+        post("/le-tan/2",action="cancel")
+        self.assertEqual(db.session.get(PhieuLichHen,2).trang_thai.name,"DA_HUY")
+        login("ktv1")
+        post("/ky-thuat",id=1,action="start")
+        post("/ky-thuat",id=1,action="ticket",notes="Test",feedback="Tốt")
+        self.assertEqual(PhieuDichVu.query.one().phan_hoi_khach_hang,"Tốt")
+        self.assertEqual(self.client.get("/admin/statsview/export/pdf").status_code,403)
+        login("owner")
+        self.assertEqual(self.client.get("/admin/phieulichhen/edit/?id=1").location,"/le-tan/1")
+        payload=dict(chi_tiet=[dict(phieu_dich_vu_id=1)])
+        with patch.dict("os.environ",{"SPA_COUPONS":"AN10:10,BAD:21"}):
+            for bad in ["BAD","UNKNOWN"]:
+                self.assertEqual(self.client.post("/api/v1/hoa-don",json=dict(**payload,ma_giam_gia=bad)).status_code,400)
+            self.assertEqual(self.client.post("/api/v1/hoa-don",json=dict(**payload,ma_giam_gia="AN10")).status_code,201)
+        self.assertEqual(self.client.post("/api/v1/hoa-don/1/thanh-toan",json={"phuong_thuc_thanh_toan":"THE"}).status_code,200)
+        x=self.client.get("/admin/statsview/export/xlsx")
+        self.assertEqual(load_workbook(BytesIO(x.data))["Hóa đơn"]["C3"].value,316800)
+        self.assertTrue(self.client.get("/admin/statsview/export/pdf").data.startswith(b"%PDF"))
+        self.assertIn("316.800", self.client.get("/admin/statsview/").text)
 
 
 if __name__ == "__main__":

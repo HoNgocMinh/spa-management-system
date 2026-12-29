@@ -1,0 +1,70 @@
+{% extends 'admin/master.html' %}
+{% macro money(v) %}{{'{:,.0f}'.format(v)|replace(',', '.')}} ₫{% endmacro %}
+{% block head_tail %}{{super()}}<link rel="stylesheet" href="/static/zen/billing.css">{% endblock %}
+{% block body %}
+<div class="billing">
+<div class="report-head"><h2>Hóa đơn & thanh toán</h2>
+{% if current_user.vai_tro.value=='ADMIN' %}<a href="/admin/statsview/">Xem doanh thu ↗</a>{% endif %}
+<button class="btn btn-primary" onclick="document.querySelector('#create').showModal()">Lập hóa đơn</button></div>
+{% if selected and bills.items and bills.items[0].id==selected and not bills.items[0].thanh_toan_luc %}<p role="status" class="notice">Đã lập hóa đơn #{{selected}}. Kiểm tra số tiền trước khi xác nhận đã thu.</p>{% endif %}
+<form class="bill-filter">
+<input class="form-control" name="q" value="{{keyword}}" placeholder="Mã hóa đơn, khách hàng hoặc điện thoại" aria-label="Tìm hóa đơn">
+<select name="status" class="form-control" aria-label="Trạng thái">
+<option value="">Tất cả trạng thái</option>
+{% for code,title in [('CHUA_THANH_TOAN','Chưa thanh toán'),('DA_THANH_TOAN','Đã thanh toán')] %}
+<option value="{{code}}" {{'selected' if status==code}}>{{title}}</option>{% endfor %}
+</select><button class="btn">Tìm</button><a href="/admin/billing/">Đặt lại</a>
+</form>
+{% for bill in bills.items %}
+<details class="receipt" {{'open' if selected==bill.id}}>
+<summary><span>#{{bill.id}} · {{bill.ngay_lap.strftime('%d/%m/%Y')}}</span><b>{{bill.khach_hang.name}}</b>
+<span>{{money(bill.tong_tien)}}</span><span class="{{'paid' if bill.thanh_toan_luc else 'due'}}">{{'Đã thanh toán' if bill.thanh_toan_luc else 'Chưa thanh toán'}}</span></summary>
+<div class="invoice-body">
+{% for line in bill.chi_tiet_hoa_don %}
+<div class="entry">{{line.ten_dich_vu}} · Phiếu #{{line.phieu_dich_vu_id}} <span>{{money(line.don_gia)}}</span></div>
+{% endfor %}
+<div class="entry">Giảm giá <span>− {{money(bill.tong_giam_gia)}}</span></div>
+<div class="entry">VAT <span>{{money(bill.tong_vat)}}</span></div>
+<div class="entry"><b>Tổng thanh toán</b><b>{{money(bill.tong_tien)}}</b></div>
+{% if bill.thanh_toan_luc %}
+<p class="paid">Đã thu lúc {{bill.thanh_toan_luc.strftime('%H:%M · %d/%m/%Y')}} · {{'Tiền mặt' if bill.phuong_thuc_thanh_toan.name=='TIEN_MAT' else ('Thẻ' if bill.phuong_thuc_thanh_toan.name=='THE' else 'Ví điện tử')}}</p>
+{% else %}
+<form class="pay bill-filter" data-id="{{bill.id}}" data-total="{{money(bill.tong_tien)}}">
+<select name="methodCode" class="form-control" required aria-label="Phương thức thanh toán"><option value="">Chọn phương thức</option><option value="TIEN_MAT">Tiền mặt</option><option value="THE">Thẻ</option><option value="VI_DIEN_TU">Ví điện tử</option></select>
+<button class="btn btn-primary">Xác nhận đã thu tiền</button>
+</form>
+{% endif %}
+</div></details>
+{% else %}<div class="empty"><div></div>{{'Không tìm thấy hóa đơn phù hợp.' if keyword or status else 'Chưa có hóa đơn. Chọn “Lập hóa đơn” để xem các dịch vụ đã hoàn thành.'}}</div>{% endfor %}
+{% for page in bills.iter_pages() %}{% if page %}<a class="btn" href="?page={{page}}&q={{keyword|urlencode}}&status={{status|urlencode}}">{{page}}</a>{% else %} … {% endif %}{% endfor %}
+<dialog id="create">
+<button class="btn float-right" onclick="this.closest('dialog').close()">Đóng</button>
+<h2>Lập hóa đơn</h2>
+{% if tickets and settings %}
+<p>Chọn phiếu của cùng một khách hàng. VAT {{settings.ty_le_vat}}% · Giảm tối đa {{settings.ty_le_giam_gia_toi_da}}%.</p>
+<form id="new-bill" data-vat="{{settings.ty_le_vat}}">
+<label>Mã giảm giá <input id="coupon" maxlength="30" placeholder="Nếu có"></label>
+<button type="button" class="btn" id="apply">Áp dụng</button>
+<small>Chỉ dùng một hình thức giảm giá. Xóa mã để nhập tỷ lệ thủ công.</small>
+<p id="coupon-info" role="status"></p>
+{% for t in tickets %}
+<div class="ticket"><label><input type="checkbox" value="{{t.id}}" data-customer="{{t.lich_hen.khach_hang_id}}" data-price="{{t.gia_dich_vu}}">
+#{{t.id}} · {{t.lich_hen.khach_hang.name}} · {{t.dich_vu.name}} · {{money(t.gia_dich_vu)}}</label>
+<label>Giảm % <input type="number" min="0" max="{{[20,settings.ty_le_giam_gia_toi_da]|min}}" step=".01" value="0" required disabled></label></div>
+{% endfor %}
+<p id="quote" aria-live="polite"></p><button class="btn btn-primary">Tạo hóa đơn</button>
+</form>
+{% elif not settings %}<p>Cần cấu hình quy định VAT và giảm giá.</p>
+{% else %}<p>Chưa có phiếu dịch vụ chờ lập hóa đơn.</p>{% endif %}
+{% if pending %}
+<h3>Tạo phiếu từ lịch đã hoàn thành</h3>
+<p>Kiểm tra giá hiện tại trước khi tạo phiếu.</p>
+{% for a in pending %}
+<div class="ticket">#{{a.id}} · {{a.khach_hang.name}} · {{a.dich_vu.name}} · {{money(a.dich_vu.gia)}}
+<button class="btn issue" data-id="{{a.id}}">Tạo phiếu</button></div>
+{% endfor %}
+{% elif not tickets %}<p>Hãy phân công kỹ thuật viên và đánh dấu lịch hẹn đã hoàn thành trước khi lập phiếu.</p>{% endif %}
+</dialog>
+</div>
+<script src="/static/zen/billing.js"></script>
+{% endblock %}

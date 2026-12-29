@@ -1,33 +1,80 @@
-{% extends 'admin/master.html' %}
-
+{% extends 'admin/summary.html' %}
+{% macro money(value) %}{{'{:,}'.format(value)|replace(',', '.')}} ₫{% endmacro %}
 {% block body %}
-<h1 class="text-success text-center mt-1">THỐNG KÊ BÁO CÁO</h1>
-<div>
-  <canvas id="myChart"></canvas>
-</div>
-
-<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-
 <script>
-  const ctx = document.getElementById('myChart');
-
-  new Chart(ctx, {
-    type: 'bar',
-    data: {
-      labels: ['Red', 'Blue', 'Yellow', 'Green', 'Purple', 'Orange'],
-      datasets: [{
-        label: '# of Votes',
-        data: [12, 19, 3, 5, 2, 3],
-        borderWidth: 1
-      }]
-    },
-    options: {
-      scales: {
-        y: {
-          beginAtZero: true
-        }
-      }
-    }
-  });
+window.addEventListener('storage', e => {
+ if(e.key==='an-paid'){
+   const url=new URL(location.href);
+   url.searchParams.delete('demo');
+   if(!url.searchParams.has('month')) url.searchParams.delete('year');
+   location.replace(url);
+ }
+});
 </script>
+ {% set r=report %}
+{% set period=('tháng %02d/%d'|format(r.month,r.year)) if r.month else 'năm ' ~ r.year %}
+{% set unit='Ngày' if r.month else 'Tháng' %}
+<section class="finance">
+<div class="report-head">
+<h2>Doanh thu {{period}}</h2>
+{% if r.demo %}
+<a class="btn" href="?year={{r.year}}&month={{r.month or 0}}">Trở về dữ liệu thật</a>
+{% endif %}
+<form method="get">{% if r.demo %}<input type="hidden" name="demo" value="1">{% endif %}<label for="year">Năm</label>
+<select id="year" name="year" onchange="this.form.submit()">
+{% for y in r.years %}<option {{'selected' if y==r.year}}>{{y}}</option>{% endfor %}
+</select>
+<label for="month">Tháng</label>
+<select id="month" name="month" onchange="this.form.submit()">
+<option value="0">Cả năm</option>
+{% for m in range(1,13) %}<option value="{{m}}" {{'selected' if r.month==m}}>Tháng {{m}}</option>{% endfor %}
+</select><button class="btn">Xem</button></form>
+{% if not r.invoices and not r.demo %}<a class="btn" href="?year={{r.year}}&month={{r.month or 0}}&demo=1">Xem dữ liệu mẫu</a>{% endif %}
+</div>
+{% if r.demo %}<p class="notice">Dữ liệu minh họa · Không ghi vào hóa đơn của spa.</p>
+{% elif not r.invoices %}<p class="notice">Chưa có hóa đơn đã thanh toán trong {{period}}.</p>{% endif %}
+{% if not r.demo %}
+<p>{% for fmt,title in [('xlsx','Xuất Excel'),('pdf','Xuất PDF')] %}
+<a class="btn" href="/admin/statsview/export/{{fmt}}?year={{r.year}}&month={{r.month or 0}}">{{title}}</a> {% endfor %}</p>
+<details><summary>Hóa đơn đã thanh toán ({{r.invoices}})</summary>
+<div class="table-responsive"><table class="table"><thead><tr><th>Mã</th><th>Thời điểm</th><th>Thực thu</th></tr></thead><tbody>
+{% for id,dt,amount in r.bills %}<tr><td><a href="/admin/billing/?q={{id}}&id={{id}}">#{{id}}</a></td><td>{{dt.strftime('%d/%m/%Y %H:%M')}}</td><td>{{money(amount|int)}}</td></tr>
+{% else %}<tr><td colspan="3">Hãy chọn kỳ khác để xem báo cáo.</td></tr>{% endfor %}
+</tbody></table></div></details>
+{% endif %}
+<div class="figures">
+{% for label,value in [('Tổng thực thu',money(r.total)),('Hóa đơn đã thanh toán',r.invoices),('Lượt dịch vụ',r.visits),('Trung bình mỗi hóa đơn',money((r.total / r.invoices)|round|int if r.invoices else 0))] %}
+<div><small>{{label}}</small><strong>{{value}}</strong></div>
+{% endfor %}
+</div>
+<p>Theo {{unit|lower}} thanh toán · Đã trừ giảm giá và bao gồm VAT</p>
+{% set peak=r.amounts|max or 1 %}
+<div class="plot-scroll"><div class="months {{'daily' if r.month}}" aria-label="Doanh thu từng {{unit|lower}}">
+{% for amount in r.amounts %}
+<div class="month" tabindex="0" aria-label="{{unit}} {{loop.index}} · {{money(amount)}}">
+<i style="height:{{amount*100/peak}}%"><span>{{money(amount)}}</span></i>
+<b>{{loop.index if r.month else "Tháng " ~ loop.index}}</b>
+</div>
+{% endfor %}
+</div></div>
+<h2>Lượt sử dụng dịch vụ đã thanh toán</h2>
+{% for name,n in r.services %}
+<div class="usage"><span>{{name}}</span><div><i style="width:{{100*n/r.services[0][1]}}%"></i></div><b>{{n}} lượt</b></div>
+{% else %}<p>Chưa có lượt dịch vụ đã thanh toán.</p>{% endfor %}
+<details><summary>Chi tiết doanh thu {{period}}</summary>
+<table class="table"><thead><tr><th>{{unit}}</th><th class="text-right">Thực thu</th></tr></thead>
+<tbody>{% for amount in r.amounts %}<tr><td>{{loop.index}}</td><td class="text-right">{{money(amount)}}</td></tr>{% endfor %}</tbody></table></details>
+</section>
+<h2>Hoạt động hiện tại</h2>
+{{super()}}
+{% endblock %}
+{% block report %}
+<h2>Trạng thái lịch hẹn</h2>
+{% set total=states|sum(attribute=1) %}
+<p>Tổng cộng {{total}} lịch hẹn từ trước đến nay</p>
+{% for key,count in states %}
+<div class="entry">{{ {'DANG_CHO_XAC_NHAN':'Chờ xác nhận','DA_XAC_NHAN':'Đã xác nhận','DANG_THUC_HIEN':'Đang thực hiện','HOAN_THANH':'Hoàn thành','DA_HUY':'Đã hủy','KHONG_DEN':'Không đến'}[key] }} <b>{{count}}</b></div>
+<meter min="0" max="{{total}}" value="{{count}}">{{count}}</meter>
+{% endfor %}
+<a class="more" href="/admin/phieulichhen/">Xem lịch hẹn →</a>
 {% endblock %}

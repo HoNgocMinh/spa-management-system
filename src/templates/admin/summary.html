@@ -1,0 +1,20 @@
+{% extends 'admin/master.html' %}
+{% block body %}
+<div class="metrics">
+{% for label,total,key in metrics %}<a href="/admin/{{key}}/"><small>{{label}}</small><b>{{total}}</b></a>{% endfor %}
+</div>
+<div class="panels">
+<section>
+{% block report %}{% endblock %}
+</section>
+<section>
+<h2>Dịch vụ theo danh mục</h2>
+{% set total=stats|sum(attribute=2) %}
+{% for id,name,count in stats %}
+<div class="entry">{{name}} <b>{{count}}</b></div>
+<meter min="0" max="{{total or 1}}" value="{{count}}">{{count}}</meter>
+{% else %}<p>Chưa có danh mục.</p>{% endfor %}
+<a class="more" href="/admin/category/">Quản lý danh mục →</a>
+</section>
+</div>
+{% endblock %}

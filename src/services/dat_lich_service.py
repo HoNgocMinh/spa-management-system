@@ -1,4 +1,4 @@
-"""Các hàm nghiệp vụ đặt lịch trực tuyến bám sát sơ đồ tuần tự Đặt lịch trực tuyến(1).asta."""
+"""Các hàm nghiệp vụ đặt lịch bám sát sơ đồ Astah, tích hợp khóa cạnh tranh & khung giờ PR #4."""
 from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta
@@ -9,16 +9,18 @@ from sqlalchemy.orm import joinedload
 from src import CURR_TZ, db, time_now
 from src.models import (
     DichVu, KhachHang, NguonDat, NhanVien, PhieuLichHen,
-    QuyDinh, TaiKhoan, TrangThaiDatLich as TrangThai, VaiTro,
+    QuyDinh, TaiKhoan, TrangThaiDatLich as TT, VaiTro,
 )
 from src.services.common import BookingError
+from src.services.dich_vu_service import get_service_by_id
 
 TIME_SLOTS = ("09:00", "10:30", "12:00", "13:30", "14:00", "15:30", "17:00", "18:30")
-TRANG_THAI_DA_GAN = (TrangThai.DA_XAC_NHAN, TrangThai.DANG_THUC_HIEN, TrangThai.HOAN_THANH)
-TRANG_THAI_DANG_GIU = (TrangThai.DANG_CHO_XAC_NHAN, TrangThai.DA_XAC_NHAN, TrangThai.DANG_THUC_HIEN)
+TRANG_THAI_DA_GAN = (TT.DA_XAC_NHAN, TT.DANG_THUC_HIEN, TT.HOAN_THANH)
+TRANG_THAI_DANG_GIU = (TT.DANG_CHO_XAC_NHAN, TT.DA_XAC_NHAN, TT.DANG_THUC_HIEN)
 
 
 def lich_hen_to_dict(lich: PhieuLichHen, full: bool = False) -> dict:
+    """Chuyển PhieuLichHen sang dict JSON (full=True kèm khách, dịch vụ, KTV)."""
     data = {
         "id": lich.id, "khach_hang_id": lich.khach_hang_id,
         "dich_vu_id": lich.dich_vu_id, "nhan_vien_thuc_hien_id": lich.nhan_vien_thuc_hien_id,
@@ -34,20 +36,56 @@ def lich_hen_to_dict(lich: PhieuLichHen, full: bool = False) -> dict:
     return data
 
 
-def _day_bounds(d: date) -> tuple[datetime, datetime]:
+def day_bounds(d: date) -> tuple[datetime, datetime]:
     start = datetime.combine(d, time.min)
     return start, start + timedelta(days=1)
 
 
-def _daily_limit() -> int:
+def get_daily_customer_limit() -> int:
     limit = db.session.scalar(db.select(QuyDinh.gioi_han_khach_ngay_nvien).where(QuyDinh.singleton.is_(True)))
     if limit is None:
-        raise BookingError("SETrangThaiINGS_REQUIRED", "Chưa khởi tạo bảng quy định.", 409)
-    return limit
+        raise BookingError("SETTINGS_REQUIRED", "Chưa khởi tạo bảng quy định.", 409)
+    return min(limit, 5)
+
+
+def lock_booking() -> None:
+    """Khóa dòng quy_dinh để tuần tự hóa các yêu cầu đặt lịch cạnh tranh."""
+    if db.engine.dialect.name == "sqlite":
+        db.session.execute(db.text("UPDATE quy_dinh SET id=id WHERE singleton=1"))
+    else:
+        db.session.execute(db.select(QuyDinh.id).where(QuyDinh.singleton.is_(True)).with_for_update()).all()
+
+
+def booked_intervals(service_id: int, start: datetime, end: datetime):
+    return db.session.execute(db.select(PhieuLichHen.bat_dau, PhieuLichHen.ket_thuc).where(
+        PhieuLichHen.dich_vu_id == service_id,
+        PhieuLichHen.trang_thai.notin_((TT.DA_HUY, TT.KHONG_DEN)),
+        PhieuLichHen.bat_dau < end, PhieuLichHen.ket_thuc > start,
+    )).all()
+
+
+def service_busy(service_id: int, start: datetime, end: datetime) -> bool:
+    return bool(booked_intervals(service_id, start, end))
+
+
+def get_unavailable_slots(service_id: Optional[int], raw_date: str) -> list[str]:
+    service = get_service_by_id(service_id) if service_id else None
+    day = date.fromisoformat(raw_date)
+    if service is None:
+        raise ValueError("Không tìm thấy dịch vụ.")
+    d0, d1 = day_bounds(day)
+    taken = booked_intervals(service.id, d0, d1)
+    unavailable = []
+    for slot in TIME_SLOTS:
+        start = datetime.combine(day, time.fromisoformat(slot))
+        end = start + timedelta(minutes=service.thoi_luong)
+        if start <= time_now() or any(a < end and b > start for a, b in taken):
+            unavailable.append(slot)
+    return unavailable
 
 
 def _ktv_kha_dung_trong_khung_gio(start: datetime, end: datetime, limit: int) -> list[dict]:
-    d0, d1 = _day_bounds(start.date())
+    d0, d1 = day_bounds(start.date())
     techs = db.session.scalars(
         db.select(NhanVien).join(NhanVien.tai_khoan)
         .where(TaiKhoan.vai_tro == VaiTro.KY_THUAT_VIEN).order_by(NhanVien.id)
@@ -64,50 +102,110 @@ def _ktv_kha_dung_trong_khung_gio(start: datetime, end: datetime, limit: int) ->
     return out
 
 
-
-def check_trung_gio(ma_kh: int, ma_dich_vu: int, bat_dau: datetime) -> tuple[bool, str]:
+# Bước 7: checkTrungGio(maKH, maDichVu, thoiGian)
+def check_trung_gio(ma_kh: Optional[int], ma_dich_vu: int, bat_dau: datetime, web: bool = False) -> tuple[bool, str]:
+    """Kiểm tra khách không trùng giờ, dịch vụ không bận và khung giờ còn KTV khả dụng."""
     if bat_dau <= time_now():
-        return False, "Giờ hẹn không hợp lệ."
+        return False, "Giờ hẹn phải nằm trong tương lai."
     dv = db.session.get(DichVu, ma_dich_vu)
     if dv is None:
         return False, "Không tìm thấy dịch vụ."
     ket_thuc = bat_dau + timedelta(minutes=dv.thoi_luong)
 
-    trung_kh = db.session.scalar(db.select(PhieuLichHen.id).where(
-        PhieuLichHen.khach_hang_id == ma_kh, PhieuLichHen.trang_thai.in_(TRANG_THAI_DANG_GIU),
-        PhieuLichHen.bat_dau < ket_thuc, PhieuLichHen.ket_thuc > bat_dau).limit(1))
-    if trung_kh is not None:
-        return False, "Khung giờ trùng với lịch hẹn hiện có của bạn."
+    if ma_kh:
+        trung_kh = db.session.scalar(db.select(PhieuLichHen.id).where(
+            PhieuLichHen.khach_hang_id == ma_kh, PhieuLichHen.trang_thai.in_(TRANG_THAI_DANG_GIU),
+            PhieuLichHen.bat_dau < ket_thuc, PhieuLichHen.ket_thuc > bat_dau).limit(1))
+        if trung_kh is not None:
+            return False, "Khung giờ trùng với lịch hẹn hiện có của bạn."
 
-    con_ktv = sum(1 for k in _ktv_kha_dung_trong_khung_gio(bat_dau, ket_thuc, _daily_limit()) if k["kha_dung"])
+    if service_busy(ma_dich_vu, bat_dau, ket_thuc):
+        return False, "Khung giờ đã có người đặt dịch vụ này. Vui lòng chọn giờ khác."
+
+    techs = _ktv_kha_dung_trong_khung_gio(bat_dau, ket_thuc, get_daily_customer_limit())
+    if web and not techs:
+        return True, "Hợp lệ."
+    con_ktv = sum(1 for k in techs if k["kha_dung"])
     cho_trung = db.session.scalar(db.select(db.func.count(PhieuLichHen.id)).where(
-        PhieuLichHen.trang_thai == TrangThai.DANG_CHO_XAC_NHAN,
+        PhieuLichHen.trang_thai == TT.DANG_CHO_XAC_NHAN,
         PhieuLichHen.bat_dau < ket_thuc, PhieuLichHen.ket_thuc > bat_dau)) or 0
     if con_ktv <= cho_trung:
         return False, "Không còn kỹ thuật viên khả dụng trong khung giờ này."
     return True, "Hợp lệ."
 
 
-
+# Bước 10: saveLichHen(thongTinDatLich, trangThai="Chờ xác nhận")
 def save_lich_hen(
     ma_kh: int, ma_dich_vu: int, bat_dau: datetime,
     nguoi_tao_id: Optional[int] = None, ghi_chu: Optional[str] = None,
+    source: NguonDat = NguonDat.ONLINE, web: bool = False,
 ) -> PhieuLichHen:
-    hop_le, ly_do = check_trung_gio(ma_kh, ma_dich_vu, bat_dau)
+    """Kiểm tra trùng giờ rồi lưu phiếu lịch hẹn ở trạng thái DANG_CHO_XAC_NHAN."""
+    hop_le, ly_do = check_trung_gio(ma_kh, ma_dich_vu, bat_dau, web=web)
     if not hop_le:
         raise BookingError("TIME_SLOT_CONFLICT", ly_do, 409)
     dv = db.session.get(DichVu, ma_dich_vu)
     lich = PhieuLichHen(
         khach_hang_id=ma_kh, dich_vu_id=dv.id, bat_dau=bat_dau,
         ket_thuc=bat_dau + timedelta(minutes=dv.thoi_luong),
-        nguon_dat=NguonDat.ONLINE, nguoi_tao_id=nguoi_tao_id,
-        trang_thai=TrangThai.DANG_CHO_XAC_NHAN, ghi_chu=(ghi_chu or "").strip() or None,
+        nguon_dat=source, nguoi_tao_id=nguoi_tao_id,
+        trang_thai=TT.DANG_CHO_XAC_NHAN, ghi_chu=(ghi_chu or "").strip() or None,
     )
     db.session.add(lich)
     db.session.commit()
     return lich
 
 
+def create_web_booking(
+    *, dich_vu_id: int, booking_date: str, time_slot: str,
+    customer_name: str, customer_phone: str,
+    customer_email: Optional[str] = None, customer_address: Optional[str] = None,
+    notes: Optional[str] = None, nguoi_tao_id: Optional[int] = None,
+    source: NguonDat = NguonDat.ONLINE,
+) -> PhieuLichHen:
+    """Đặt lịch từ form web hoặc quầy lễ tân (tự tạo/cập nhật KhachHang theo SĐT)."""
+    service = get_service_by_id(dich_vu_id) if dich_vu_id else None
+    if service is None:
+        raise ValueError("Dịch vụ đã chọn không tồn tại hoặc đã ngừng phục vụ.")
+    try:
+        start = datetime.strptime(f"{booking_date.strip()} {time_slot.strip()}", "%Y-%m-%d %H:%M")
+    except ValueError as exc:
+        raise ValueError("Ngày hoặc khung giờ hẹn không hợp lệ.") from exc
+    if start <= time_now():
+        raise ValueError("Thời gian hẹn phải lớn hơn thời điểm hiện tại.")
+    name, phone = customer_name.strip(), customer_phone.strip()
+    if not name or not phone:
+        raise ValueError("Vui lòng nhập đầy đủ họ tên và số điện thoại.")
+    if start.year >= 9999 or len(name) > 100 or len(phone) > 20 or len(customer_email or "") > 120:
+        raise ValueError("Kiểm tra lại ngày hẹn và thông tin liên hệ.")
+    if source == NguonDat.ONLINE and time_slot not in TIME_SLOTS:
+        raise ValueError("Vui lòng chọn một khung giờ trong danh sách.")
+
+    customer = db.session.scalar(db.select(KhachHang).where(KhachHang.phone == phone))
+    hop_le, ly_do = check_trung_gio(customer.id if customer else None, service.id, start, web=True)
+    if not hop_le:
+        raise BookingError("TIME_SLOT_CONFLICT", ly_do, 409)
+
+    email = (customer_email or "").strip() or None
+    addr = (customer_address or "").strip() or None
+    if customer is None:
+        customer = KhachHang(name=name, phone=phone, email=email, address=addr)
+        db.session.add(customer)
+        db.session.flush()
+    elif source == NguonDat.TAI_QUAY or (nguoi_tao_id and customer.tai_khoan_id == nguoi_tao_id):
+        customer.name = name
+        if email:
+            customer.email = email
+        if addr:
+            customer.address = addr
+
+    return save_lich_hen(
+        ma_kh=customer.id, ma_dich_vu=service.id, bat_dau=start,
+        nguoi_tao_id=nguoi_tao_id, ghi_chu=notes, source=source, web=True,
+    )
+
+
+# Bước 14.1: getChiTietLichHen(maLichHen)
 def get_chi_tiet_lich_hen(ma_lich_hen: int, account: Optional[TaiKhoan] = None) -> PhieuLichHen:
     lich = db.session.scalar(
         db.select(PhieuLichHen).options(joinedload(PhieuLichHen.khach_hang),
@@ -122,29 +220,30 @@ def get_chi_tiet_lich_hen(ma_lich_hen: int, account: Optional[TaiKhoan] = None) 
     return lich
 
 
+# Bước 14.2: getDanhSachKTVKhaDung(maLichHen)
 def get_danh_sach_ktv_kha_dung(ma_lich_hen: int) -> list[dict]:
     lich = db.session.get(PhieuLichHen, ma_lich_hen)
     if lich is None:
         raise BookingError("APPOINTMENT_NOT_FOUND", "Không tìm thấy lịch hẹn.", 404)
-    return _ktv_kha_dung_trong_khung_gio(lich.bat_dau, lich.ket_thuc, _daily_limit())
+    return _ktv_kha_dung_trong_khung_gio(lich.bat_dau, lich.ket_thuc, get_daily_customer_limit())
 
 
-
+# Bước 15.1 & 17.1: updateLichHen(maLichHen, trangThai, maNV)
 def update_lich_hen(
-    ma_lich_hen: int, trang_thai: TrangThai = TrangThai.DA_XAC_NHAN, ma_nv: Optional[int] = None,
+    ma_lich_hen: int, trang_thai: TT = TT.DA_XAC_NHAN, ma_nv: Optional[int] = None,
 ) -> PhieuLichHen:
     lich = db.session.get(PhieuLichHen, ma_lich_hen, with_for_update=True)
     if lich is None:
         raise BookingError("APPOINTMENT_NOT_FOUND", "Không tìm thấy lịch hẹn.", 404)
-    if lich.trang_thai != TrangThai.DANG_CHO_XAC_NHAN:
+    if lich.trang_thai != TT.DANG_CHO_XAC_NHAN:
         raise BookingError("INVALID_APPOINTMENT_STATE", "Chỉ xử lý lịch đang chờ xác nhận.", 409)
 
-    if trang_thai == TrangThai.DA_HUY:
-        lich.trang_thai = TrangThai.DA_HUY
+    if trang_thai == TT.DA_HUY:
+        lich.trang_thai = TT.DA_HUY
         db.session.commit()
         return lich
 
-    if trang_thai != TrangThai.DA_XAC_NHAN or not ma_nv:
+    if trang_thai != TT.DA_XAC_NHAN or not ma_nv:
         raise BookingError("INVALID_REQUEST", "Cần chọn kỹ thuật viên khi xác nhận lịch.", 400)
     if lich.bat_dau <= time_now():
         raise BookingError("START_TIME_IN_PAST", "Lịch hẹn đã quá giờ bắt đầu.", 409)
@@ -154,10 +253,10 @@ def update_lich_hen(
     if nv is None or tk is None or tk.vai_tro != VaiTro.KY_THUAT_VIEN:
         raise BookingError("EMPLOYEE_UNAVAILABLE", "Cần tài khoản kỹ thuật viên hợp lệ.", 409)
 
-    limit = _daily_limit()
+    limit = get_daily_customer_limit()
     if db.session.scalar(db.select(PhieuLichHen.id).where(
         PhieuLichHen.id != lich.id, PhieuLichHen.khach_hang_id == lich.khach_hang_id,
-        PhieuLichHen.trang_thai.in_((TrangThai.DA_XAC_NHAN, TrangThai.DANG_THUC_HIEN)),
+        PhieuLichHen.trang_thai.in_((TT.DA_XAC_NHAN, TT.DANG_THUC_HIEN)),
         PhieuLichHen.bat_dau < lich.ket_thuc, PhieuLichHen.ket_thuc > lich.bat_dau).limit(1)):
         raise BookingError("CUSTOMER_OVERLAP", "Khách hàng đã có lịch xác nhận trùng giờ.", 409)
 
@@ -165,13 +264,13 @@ def update_lich_hen(
     if db.session.scalar(db.select(PhieuLichHen.id).where(
         *base, PhieuLichHen.bat_dau < lich.ket_thuc, PhieuLichHen.ket_thuc > lich.bat_dau).limit(1)):
         raise BookingError("APPOINTMENT_OVERLAP", "Kỹ thuật viên đã có lịch trong khung giờ này.", 409)
-    d0, d1 = _day_bounds(lich.bat_dau.date())
+    d0, d1 = day_bounds(lich.bat_dau.date())
     if (db.session.scalar(db.select(db.func.count(PhieuLichHen.id)).where(
         *base, PhieuLichHen.bat_dau >= d0, PhieuLichHen.bat_dau < d1)) or 0) >= limit:
         raise BookingError("DAILY_LIMIT_REACHED", f"Kỹ thuật viên đã đủ {limit} khách trong ngày.", 409)
 
     lich.nhan_vien_thuc_hien_id = ma_nv
-    lich.trang_thai = TrangThai.DA_XAC_NHAN
+    lich.trang_thai = TT.DA_XAC_NHAN
     db.session.commit()
     return lich
 
@@ -190,7 +289,7 @@ def lookup_bookings(keyword: str) -> list[PhieuLichHen]:
     ).all())
 
 
-def lay_danh_sach_lich_hen(account: TaiKhoan, raw_status: Optional[str] = None, raw_date: Optional[str] = None) -> dict:
+def list_appointments(account: TaiKhoan, raw_status: Optional[str] = None, raw_date: Optional[str] = None) -> dict:
     q = db.select(PhieuLichHen)
     if account.vai_tro == VaiTro.KHACH_HANG:
         if account.khach_hang is None:
@@ -198,12 +297,12 @@ def lay_danh_sach_lich_hen(account: TaiKhoan, raw_status: Optional[str] = None, 
         q = q.where(PhieuLichHen.khach_hang_id == account.khach_hang.id)
     if raw_status:
         try:
-            q = q.where(PhieuLichHen.trang_thai == TrangThai(raw_status))
+            q = q.where(PhieuLichHen.trang_thai == TT(raw_status))
         except ValueError:
             raise BookingError("INVALID_STATUS", "Trạng thái lịch hẹn không hợp lệ.") from None
     if raw_date:
         try:
-            d0, d1 = _day_bounds(date.fromisoformat(raw_date))
+            d0, d1 = day_bounds(date.fromisoformat(raw_date))
         except ValueError:
             raise BookingError("INVALID_DATE", "Ngày lọc phải có định dạng YYYY-MM-DD.") from None
         q = q.where(PhieuLichHen.bat_dau >= d0, PhieuLichHen.bat_dau < d1)
@@ -216,5 +315,5 @@ def lay_danh_sach_lich_hen(account: TaiKhoan, raw_status: Optional[str] = None, 
     payload = {"data": [lich_hen_to_dict(a, full=True) for a in items]}
     if account.vai_tro == VaiTro.LE_TAN:
         payload["meta"] = {"cho_xac_nhan_count": db.session.scalar(
-            db.select(db.func.count(PhieuLichHen.id)).where(PhieuLichHen.trang_thai == TrangThai.DANG_CHO_XAC_NHAN)) or 0}
+            db.select(db.func.count(PhieuLichHen.id)).where(PhieuLichHen.trang_thai == TT.DANG_CHO_XAC_NHAN)) or 0}
     return payload
