@@ -53,9 +53,9 @@
                     <li><span class="dropdown-item-text fw-semibold">{{ current_user.username }}</span></li>
                     <li><hr class="dropdown-divider"></li>
                     <li><a class="dropdown-item" href="/profile">Đổi avatar</a></li>
-                    {% if current_user.vai_tro.value == 'ADMIN' %}
-                    <li><a class="dropdown-item" href="/admin">Trang quản trị</a></li>
-                    {% endif %}
+                    {% for label,href in menu() %}
+                    <li><a class="dropdown-item" href="{{href}}">{{label}}</a></li>
+                    {% endfor %}
                     <li><a class="dropdown-item text-danger" href='/logout'>Đăng xuất</a></li>
                 </ul>
             </div>

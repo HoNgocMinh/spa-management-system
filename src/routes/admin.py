@@ -33,15 +33,29 @@ def overview():
                     ("Dịch vụ", DichVu.query.count(), "dichvu")])
 
 from src import app, dao, db
+from src.permissions import can
 from src.models import (
     Category, DichVu, KhachHang, NhanVien,
     PhieuLichHen, QuyDinh, TaiKhoan, VaiTro,
 )
 
 
+class Guarded:
+    """Mỗi màn hình quản trị khai báo một quyền trong src/permissions.py."""
+    permission = "tai_khoan"
+
+    def is_accessible(self) -> bool:
+        return can(current_user, self.permission)
+
+    def inaccessible_callback(self, name, **kwargs):
+        if not current_user.is_authenticated:
+            return redirect("/login?next=" + request.path)
+        abort(403)
+
+
 class MyAdminIndexView(AdminIndexView):
     def is_accessible(self) -> bool:
-        return current_user.is_authenticated and current_user.vai_tro == VaiTro.ADMIN
+        return can(current_user, "tong_quan")
     
     # Danh cho nguoi chua dang nhap ma muon truy cap vao admin panel
     def inaccessible_callback(self, name, **kwargs):
@@ -54,7 +68,7 @@ class MyAdminIndexView(AdminIndexView):
         return self.render("admin/index.html", **overview())
 
 
-class AdminView(ModelView):
+class AdminView(Guarded, ModelView):
     column_labels = dict(id="Mã", name="Tên", gia="Giá (₫)", thoi_luong="Thời lượng (phút)",
         category="Danh mục", category_id="Danh mục", description="Mô tả",
         username="Tên đăng nhập", avatar="Ảnh đại diện", vai_tro="Vai trò",
@@ -66,16 +80,8 @@ class AdminView(ModelView):
         ty_le_giam_gia_toi_da="Giảm tối đa (%)", updated_at="Cập nhật")
 
 
-    def is_accessible(self) -> bool:
-        return current_user.is_authenticated and current_user.vai_tro == VaiTro.ADMIN
-
-
-class AuthenticatedBaseView(BaseView):
-    def is_accessible(self) -> bool:
-        return current_user.is_authenticated and current_user.vai_tro == VaiTro.ADMIN
-
-
 class CategoryView(AdminView):
+    permission = "danh_muc"
     column_list = ["id", "name"]
     column_searchable_list = ["name"]
     edit_modal = True
@@ -83,6 +89,7 @@ class CategoryView(AdminView):
 
 
 class DichVuView(AdminView):
+    permission = "danh_muc"
     column_list = ["id", "name", "gia", "thoi_luong", "category"]
     column_searchable_list = ["name"]
     can_export = True
@@ -114,21 +121,29 @@ class TaiKhoanView(AdminView):
             raise ValueError("Cần nhập mật khẩu khi tạo tài khoản mới.")
         if raw_pw:
             user.password_hash = generate_password_hash(raw_pw)
+        # Tài khoản nhân sự cần hồ sơ NhanVien mới hiện trong danh sách kỹ thuật viên.
+        role = VaiTro(getattr(user.vai_tro, "value", user.vai_tro))
+        if role != VaiTro.KHACH_HANG and user.nhan_vien is None:
+            user.nhan_vien = NhanVien(name=user.name)
 
 
 class KhachHangView(AdminView):
+    permission = "khach.quan_tri"
     column_list = ["id", "name", "phone", "email", "tai_khoan_id"]
     column_searchable_list = ["name", "phone", "email"]
     form_excluded_columns = ["phieu_lich_hen", "hoa_don"]
 
 
 class NhanVienView(AdminView):
+    permission = "nhan_su"
     column_list = ["id", "name", "phone", "tai_khoan_id"]
     column_searchable_list = ["name", "phone"]
     form_excluded_columns = ["phieu_lich_hen", "phieu_dich_vu"]
 
 
 class PhieuLichHenView(AdminView):
+    permission = "lich.quan_tri"
+
     @expose("/edit/", methods=["GET", "POST"])
     def edit_view(self):
         return redirect("/le-tan/" + str(request.args.get("id", type=int) or 0))
@@ -152,6 +167,7 @@ class PhieuLichHenView(AdminView):
 
 
 class QuyDinhView(AdminView):
+    permission = "quy_dinh"
     form_args = {
         "gioi_han_khach_ngay_nvien": {"validators":[NumberRange(1,5,"Giới hạn 1–5 khách/ngày.")]},
         "ty_le_giam_gia_toi_da": {"validators":[NumberRange(0,20,"Giảm tối đa 20%.")]},
@@ -169,14 +185,8 @@ class QuyDinhView(AdminView):
         quy_dinh.updated_by_id = current_user.id
 
 
-class BillingView(BaseView):
-    def is_accessible(self):
-        return current_user.is_authenticated and current_user.vai_tro in (VaiTro.ADMIN, VaiTro.THU_NGAN)
-
-    def inaccessible_callback(self, name, **kwargs):
-        if not current_user.is_authenticated:
-            return redirect("/login?next=/admin/billing/")
-        abort(403)
+class BillingView(Guarded, BaseView):
+    permission = "hoa_don"
 
     @expose("/")
     def index(self):
@@ -223,7 +233,9 @@ class BillingView(BaseView):
         return {"data": {"id": booking.id}}, 201
 
 
-class StatsView(AuthenticatedBaseView):
+class StatsView(Guarded, BaseView):
+    permission = "thong_ke"
+
     @expose("/")
     def index(self):
         counts = db.session.query(PhieuLichHen.trang_thai, func.count(PhieuLichHen.id)).group_by(PhieuLichHen.trang_thai).all()
@@ -231,7 +243,10 @@ class StatsView(AuthenticatedBaseView):
         return self.render("admin/stats.html", report=report, states=[(state.value, count) for state, count in counts], **overview())
 
 
-class LogoutView(AuthenticatedBaseView):
+class LogoutView(BaseView):
+    def is_accessible(self):
+        return current_user.is_authenticated
+
     @expose("/")
     def index(self):
         logout_user()

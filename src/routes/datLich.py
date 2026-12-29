@@ -15,6 +15,7 @@ from src.models import (
     DichVu, NguonDat, NhanVien, PhieuLichHen, QuyDinh,
     TaiKhoan, TrangThaiDatLich, VaiTro,
 )
+from src.permissions import PERMISSIONS
 from src.spa_time import SPA_TZ, now_vn
 
 ACTIVE_ASSIGNED_STATES = (
@@ -127,6 +128,34 @@ def current_account(roles):
     if account.vai_tro not in allowed_roles:
         raise BookingError("FORBIDDEN", "Bạn không có quyền thực hiện thao tác này.", 403)
     return account
+
+
+def booking_viewer():
+    """Tài khoản được đọc API lịch hẹn: nhân sự điều phối, KTV (lịch của mình), khách (lịch của mình)."""
+    return current_account(PERMISSIONS["lich.xem"] + PERMISSIONS["lich.phan_cong"]
+                           + PERMISSIONS["lich.cua_toi"])
+
+
+def own_booking_filter(account):
+    """Điều kiện giới hạn phạm vi dữ liệu theo vai trò; None nghĩa là xem toàn bộ."""
+    if account.vai_tro in PERMISSIONS["lich.xem"]:
+        return None
+    if account.vai_tro == VaiTro.KY_THUAT_VIEN:
+        if account.nhan_vien is None:
+            raise BookingError("EMPLOYEE_PROFILE_REQUIRED", "Chưa có hồ sơ nhân viên.", 409)
+        return db.and_(PhieuLichHen.nhan_vien_thuc_hien_id == account.nhan_vien.id,
+                       PhieuLichHen.trang_thai.in_(ACTIVE_ASSIGNED_STATES))
+    if account.khach_hang is None:
+        raise BookingError("CUSTOMER_PROFILE_REQUIRED", "Chưa có hồ sơ khách hàng.", 409)
+    return PhieuLichHen.khach_hang_id == account.khach_hang.id
+
+
+def booking_payload(lich, account):
+    """KTV chỉ cần tên khách, không trả số điện thoại và email."""
+    data = lich_hen_to_dict(lich, include_relations=True)
+    if account.vai_tro == VaiTro.KY_THUAT_VIEN:
+        data["khach_hang"] = {"id": lich.khach_hang.id, "name": lich.khach_hang.name}
+    return data
 
 
 def require_active_service(service):
@@ -455,14 +484,13 @@ def tao_lich_hen():
 @app.get("/api/v1/dat-lich")
 @booking_errors
 def danh_sach_lich_hen():
-    """Lễ tân xem danh sách lịch hẹn (có lọc trạng thái/ngày và số lịch chờ xác nhận); khách xem lịch của mình."""
-    account = current_account((VaiTro.LE_TAN, VaiTro.KHACH_HANG))
+    """Danh sách lịch hẹn (lọc trạng thái/ngày); phạm vi dữ liệu theo vai trò."""
+    account = booking_viewer()
     query = db.select(PhieuLichHen)
 
-    if account.vai_tro == VaiTro.KHACH_HANG:
-        if account.khach_hang is None:
-            raise BookingError("CUSTOMER_PROFILE_REQUIRED", "Chưa có hồ sơ khách hàng.", 409)
-        query = query.where(PhieuLichHen.khach_hang_id == account.khach_hang.id)
+    scope = own_booking_filter(account)
+    if scope is not None:
+        query = query.where(scope)
 
     raw_status = request.args.get("trang_thai")
     if raw_status:
@@ -491,9 +519,9 @@ def danh_sach_lich_hen():
             joinedload(PhieuLichHen.nhan_vien_thuc_hien),
         ).order_by(PhieuLichHen.bat_dau.asc(), PhieuLichHen.id.asc())
     ).scalars().all()
-    payload = {"data": [lich_hen_to_dict(a, include_relations=True) for a in appointments]}
+    payload = {"data": [booking_payload(a, account) for a in appointments]}
 
-    if account.vai_tro == VaiTro.LE_TAN:
+    if account.vai_tro in PERMISSIONS["lich.xem"]:
         pending_count = db.session.scalar(
             db.select(db.func.count(PhieuLichHen.id)).where(
                 PhieuLichHen.trang_thai == TrangThaiDatLich.DANG_CHO_XAC_NHAN
@@ -507,8 +535,8 @@ def danh_sach_lich_hen():
 @app.get("/api/v1/dat-lich/<int:lich_hen_id>")
 @booking_errors
 def get_chi_tiet_lich_hen(lich_hen_id):
-    """Xem chi tiết lịch hẹn (Bước 12-13); trả thêm danh sách KTV và trạng thái tải ngày khi lễ tân gọi."""
-    account = current_account((VaiTro.LE_TAN, VaiTro.KHACH_HANG))
+    """Xem chi tiết lịch hẹn (Bước 12-13); trả thêm danh sách KTV cho nhân sự điều phối."""
+    account = booking_viewer()
     appointment = db.session.scalar(
         db.select(PhieuLichHen)
         .options(
@@ -520,12 +548,13 @@ def get_chi_tiet_lich_hen(lich_hen_id):
     )
     if appointment is None:
         raise BookingError("APPOINTMENT_NOT_FOUND", "Không tìm thấy lịch hẹn.", 404)
-    if account.vai_tro == VaiTro.KHACH_HANG:
-        if account.khach_hang is None or appointment.khach_hang_id != account.khach_hang.id:
-            raise BookingError("FORBIDDEN", "Bạn không thể xem lịch hẹn của khách hàng khác.", 403)
+    scope = own_booking_filter(account)
+    if scope is not None and db.session.scalar(
+            db.select(PhieuLichHen.id).where(PhieuLichHen.id == lich_hen_id, scope)) is None:
+        raise BookingError("FORBIDDEN", "Bạn không thể xem lịch hẹn này.", 403)
 
-    payload = {"data": lich_hen_to_dict(appointment, include_relations=True)}
-    if account.vai_tro == VaiTro.LE_TAN:
+    payload = {"data": booking_payload(appointment, account)}
+    if account.vai_tro in PERMISSIONS["ktv.xem"]:
         daily_limit = get_daily_customer_limit()
         payload["danh_sach_ktv"] = danh_sach_ktv(
             appointment.bat_dau, appointment.ket_thuc, daily_limit
@@ -539,7 +568,7 @@ def xac_nhan_dat_lich(lich_hen_id):
     """Lễ tân gán KTV, kiểm tra trùng giờ + giới hạn khách/ngày trong transaction, xác nhận và báo khách."""
     if db.engine.dialect.name == "mysql":
         db.session.connection(execution_options={"isolation_level": "READ COMMITTED"})
-    current_account(VaiTro.LE_TAN)
+    current_account(PERMISSIONS["lich.sua"])
     data = read_json({"nhan_vien_thuc_hien_id"})
     employee_id = positive_id(data.get("nhan_vien_thuc_hien_id"), "nhan_vien_thuc_hien_id")
 

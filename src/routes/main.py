@@ -4,7 +4,7 @@ from flask import session, render_template, request, flash, redirect
 from flask_login import login_user, logout_user, login_required, current_user
 
 from src import app, dao, db, login_manager
-from src.models import VaiTro
+from src.permissions import can, home_for, menu_for
 
 def _parse_positive_int(raw, default=None):
     try:
@@ -58,16 +58,7 @@ def process_login():
     
     if next_url:
         return redirect(next_url)
-    if user.vai_tro == VaiTro.LE_TAN:
-        return redirect('/le-tan')
-    if user.vai_tro == VaiTro.KY_THUAT_VIEN:
-        return redirect('/ky-thuat')
-    if user.vai_tro == VaiTro.THU_NGAN:
-        return redirect('/admin/billing/')
-    if user.vai_tro == VaiTro.ADMIN:
-        return redirect('/admin')
-    
-    return redirect('/')
+    return redirect(home_for(user))
 
 @app.route('/logout')
 def process_logout():
@@ -135,6 +126,8 @@ def health_check():
 def common_responses():
     return {
         "categories": dao.load_categories(),
+        "can": lambda permission: can(current_user, permission),
+        "menu": lambda: menu_for(current_user),
     }
 
 @login_manager.user_loader

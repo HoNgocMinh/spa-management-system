@@ -7,7 +7,8 @@ from flask import jsonify, render_template, request
 from sqlalchemy.exc import SQLAlchemyError
 
 from src import app, dao, db
-from src.models import Category, DichVu, VaiTro
+from src.permissions import PERMISSIONS
+from src.models import Category, DichVu
 from src.routes.datLich import (
     BookingError, api_error, current_account, positive_id, read_json,
 )
@@ -135,7 +136,7 @@ def get_chi_tiet_dich_vu(dich_vu_id):
 @app.route("/api/v1/dich-vu", methods=['POST'])
 @service_errors
 def tao_dich_vu():
-    current_account(VaiTro.QUAN_LY)
+    current_account(PERMISSIONS["danh_muc"])
     data = read_json(set(PARSERS))
     missing = REQUIRED_FIELDS - set(data)
     if missing:
@@ -151,7 +152,7 @@ def tao_dich_vu():
 @app.route("/api/v1/dich-vu/<int:dich_vu_id>", methods=['PATCH'])
 @service_errors
 def cap_nhat_dich_vu(dich_vu_id):
-    current_account(VaiTro.QUAN_LY)
+    current_account(PERMISSIONS["danh_muc"])
     data = read_json(set(PARSERS))
     if not data:
         raise BookingError("EMPTY_BODY", "Cần gửi ít nhất một trường để cập nhật.")
