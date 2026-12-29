@@ -1,16 +1,32 @@
 from datetime import datetime, timedelta
 from functools import wraps
 import secrets
+
 from flask import abort, flash, redirect, render_template, request, session
 from flask_login import login_required, current_user
 from sqlalchemy.exc import IntegrityError
-from src import app, db, dao
-from src.models import (DichVu, KhachHang, NhanVien, NguonDat, PhieuDichVu, PhieuLichHen as Booking,
-                        TrangThaiDatLich as State, VaiTro as Role, TaiKhoan)
-from src.routes.datLich import (BookingError, lock_booking, get_daily_customer_limit,
-                                day_bounds, ACTIVE_ASSIGNED_STATES, gui_thong_bao)
+
+from src import app, db, time_now
+from src.models import (
+    DichVu,
+    KhachHang,
+    NhanVien,
+    NguonDat,
+    PhieuDichVu,
+    PhieuLichHen as Booking,
+    TrangThaiDatLich as State,
+    VaiTro as Role,
+    TaiKhoan,
+)
 from src.permissions import PERMISSIONS, can
-from src.spa_time import now_vn
+from src.services import dat_lich_service, dich_vu_service
+from src.services.common import BookingError
+
+ACTIVE_ASSIGNED_STATES = (
+    State.DA_XAC_NHAN,
+    State.DANG_THUC_HIEN,
+    State.HOAN_THANH,
+)
 
 LABELS = dict(zip([s.name for s in State], ["Chờ xác nhận","Đã xác nhận","Đang thực hiện",
                                            "Hoàn thành","Đã hủy","Không đến"]))
@@ -31,7 +47,7 @@ def need(view, write=None):
                 if not session.get("desk_token") or request.form.get("token") != session["desk_token"]:
                     abort(403)
                 try:
-                    lock_booking()
+                    dat_lich_service.lock_booking()
                     return fn(*args, **kwargs)
                 except (ValueError, BookingError, IntegrityError) as exc:
                     db.session.rollback()
@@ -67,8 +83,8 @@ def validate_booking(item, employee_id, state):
         raise ValueError("Kỹ thuật viên không hợp lệ.")
     if overlap.filter(Booking.nhan_vien_thuc_hien_id == employee_id).first():
         raise ValueError("Kỹ thuật viên đã có lịch trong khung giờ này.")
-    start, stop = day_bounds(item.bat_dau.date())
-    limit = min(5, get_daily_customer_limit())
+    start, stop = dat_lich_service.day_bounds(item.bat_dau.date())
+    limit = min(5, dat_lich_service.get_daily_customer_limit())
     if others.filter(Booking.nhan_vien_thuc_hien_id == employee_id,
                      Booking.bat_dau >= start, Booking.bat_dau < stop).count() >= limit:
         raise ValueError(f"Kỹ thuật viên đã đủ {limit} khách trong ngày. Hãy chọn người khác.")
@@ -76,8 +92,7 @@ def validate_booking(item, employee_id, state):
 
 def notify(item, action):
     text = f"SPA-{item.id} · {item.dich_vu.name} · {item.bat_dau:%H:%M %d/%m/%Y} · {action}"
-    sent = gui_thong_bao(item.khach_hang.email, "An Spa · " + action, text)
-    flash(text + (" · Đã gửi email." if sent else " · Đã cập nhật trên web. Chưa gửi email."), "success")
+    flash(text + " · Đã cập nhật trên web.", "success")
 
 
 @app.get("/lich-su")
@@ -94,7 +109,7 @@ def history():
 @need("lich.xem", write="lich.sua")
 def desk():
     if request.method == "POST":
-        item = dao.create_web_booking(dich_vu_id=request.form.get("service", type=int),
+        item = dat_lich_service.create_web_booking(dich_vu_id=request.form.get("service", type=int),
             booking_date=request.form.get("day",""), time_slot=request.form.get("slot",""),
             customer_phone=request.form.get("phone",""), customer_name=request.form.get("name",""),
             customer_email=request.form.get("email"), notes=request.form.get("notes"),
@@ -105,7 +120,7 @@ def desk():
     day = request.args.get("day","")
     if day:
         try:
-            start, stop = day_bounds(datetime.strptime(day,"%Y-%m-%d").date())
+            start, stop = dat_lich_service.day_bounds(datetime.strptime(day,"%Y-%m-%d").date())
             query = query.filter(Booking.bat_dau >= start, Booking.bat_dau < stop)
         except (ValueError, OverflowError):
             abort(400)
@@ -113,8 +128,15 @@ def desk():
     if state in LABELS:
         query = query.filter_by(trang_thai=State[state])
     pending = Booking.query.filter_by(trang_thai=State.DANG_CHO_XAC_NHAN).count()
-    return show("Lịch hẹn", mode="desk", pending=pending, items=query.order_by(Booking.id.desc()).all(),
-                services=dao.load_all_services(), today=now_vn().date(), day=day)
+    return show(
+        "Lịch hẹn",
+        mode="desk",
+        pending=pending,
+        items=query.order_by(Booking.id.desc()).all(),
+        services=dich_vu_service.load_all_services(),
+        today=time_now().date(),
+        day=day
+    )
 
 
 def technicians():
@@ -128,7 +150,7 @@ def chosen_day(default=None):
         return default
     try:
         day = datetime.strptime(raw, "%Y-%m-%d").date()
-        day_bounds(day)
+        dat_lich_service.day_bounds(day)
     except (ValueError, OverflowError):
         abort(400)
     return day
@@ -137,15 +159,29 @@ def chosen_day(default=None):
 @app.get("/le-tan/ky-thuat-vien")
 @need("ktv.xem")
 def technician_list():
-    day = chosen_day(default=now_vn().date())
-    start, stop = day_bounds(day)
+    day = chosen_day(default=time_now().date())
+    start, stop = dat_lich_service.day_bounds(day)
     schedule = {}
-    for item in (Booking.query.filter(Booking.trang_thai.in_(ACTIVE_ASSIGNED_STATES),
-                                      Booking.bat_dau >= start, Booking.bat_dau < stop)
-                 .order_by(Booking.bat_dau)):
-        schedule.setdefault(item.nhan_vien_thuc_hien_id, []).append(item)
-    return show("Kỹ thuật viên", mode="staff", techs=technicians(), schedule=schedule,
-                limit=get_daily_customer_limit(), day=day)
+
+    for item in (
+        Booking.query.filter(
+            Booking.trang_thai.in_(ACTIVE_ASSIGNED_STATES),
+            Booking.bat_dau >= start,
+            Booking.bat_dau < stop
+        ).order_by(Booking.bat_dau)
+    ):
+        schedule.setdefault(
+            item.nhan_vien_thuc_hien_id, []
+        ).append(item)
+
+    return show(
+        "Kỹ thuật viên",
+        mode="staff",
+        techs=technicians(),
+        schedule=schedule,
+        limit=dat_lich_service.get_daily_customer_limit(),
+        day=day
+    )
 
 
 @app.get("/le-tan/khach-hang")
@@ -177,7 +213,7 @@ def manage(ident):
         elif action == "save":
             service = db.get_or_404(DichVu, request.form.get("service", type=int))
             start = datetime.fromisoformat(request.form.get("start",""))
-            if start.tzinfo or start <= now_vn() or start.year >= 9999:
+            if start.tzinfo or start <= time_now() or start.year >= 9999:
                 raise ValueError("Chọn thời gian trong tương lai.")
             tech = request.form.get("tech",type=int)
             state = State.DA_XAC_NHAN if tech else State.DANG_CHO_XAC_NHAN
@@ -194,13 +230,16 @@ def manage(ident):
         db.session.commit()
         notify(item, LABELS[item.trang_thai.name])
         return redirect("/le-tan")
+        
     techs = technicians()
-    start, stop = day_bounds(item.bat_dau.date())
+    start, stop = dat_lich_service.day_bounds(
+          item.bat_dau.date()
+    )    
     counts = dict(db.session.query(Booking.nhan_vien_thuc_hien_id,db.func.count(Booking.id))
                   .filter(Booking.trang_thai.in_(ACTIVE_ASSIGNED_STATES),Booking.bat_dau>=start,
                           Booking.bat_dau<stop,Booking.id!=ident).group_by(Booking.nhan_vien_thuc_hien_id).all())
     return show(f"Lịch SPA-{ident}", mode="edit", item=item, techs=techs, counts=counts,
-                limit=get_daily_customer_limit(), services=dao.load_all_services())
+                limit=dat_lich_service.get_daily_customer_limit(), services=dich_vu_service.load_all_services())
 
 
 @app.route("/ky-thuat", methods=["GET","POST"])
@@ -222,7 +261,7 @@ def technician():
             item.trang_thai = State.HOAN_THANH
             db.session.add(PhieuDichVu(lich_hen_id=item.id, dich_vu_id=item.dich_vu_id,
                 nguoi_lap_id=employee.id, thoi_luong=item.dich_vu.thoi_luong,
-                gia_dich_vu=item.dich_vu.gia, hoan_thanh_luc=now_vn(),
+                gia_dich_vu=item.dich_vu.gia, hoan_thanh_luc=time_now(),
                 ghi_chu=request.form.get("notes","")[:2000], phan_hoi_khach_hang=request.form.get("feedback","")[:2000]))
         else:
             abort(400)
@@ -231,7 +270,7 @@ def technician():
         return redirect("/ky-thuat")
     day = chosen_day()
     if day:
-        start, stop = day_bounds(day)
+        start, stop = dat_lich_service.day_bounds(day)
         query = query.filter(Booking.bat_dau >= start, Booking.bat_dau < stop)
     done = request.args.get("tab") == "done"
     if done:

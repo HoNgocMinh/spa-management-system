@@ -4,11 +4,11 @@ from calendar import monthrange
 from sqlalchemy import extract, func
 from src import db
 from src.models import HoaDon, ChiTietHoaDon, TrangThaiThanhToan, DichVu
-from src.spa_time import now_vn
+from src import db, time_now
 
 
 def annual_report(year=None, demo=False, month=None):
-    current = now_vn().year
+    current = time_now().year
     paid = HoaDon.trang_thai_thanh_toan == TrangThaiThanhToan.DA_THANH_TOAN
     years = set(db.session.scalars(db.select(extract("year", HoaDon.thanh_toan_luc))
                                    .where(paid).distinct()))

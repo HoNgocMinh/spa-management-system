@@ -3,7 +3,7 @@
 {% block title %}Đặt lịch hẹn{% endblock %}
 
 {% block content %}
-{% set statuses = {'DANG_CHO_XAC_NHAN':'Chờ xác nhận','DA_XAC_NHAN':'Đã xác nhận',
+{% set statuses = {'DANG_CHO_XAC_NHAN':'Đang chờ xác nhận...','DA_XAC_NHAN':'Đã xác nhận',
 'DANG_THUC_HIEN':'Đang thực hiện','HOAN_THANH':'Hoàn thành','DA_HUY':'Đã hủy','KHONG_DEN':'Không đến'} %}
 <div class="banner datLich"><h1>Đặt lịch hẹn</h1></div>
 <main class="wrap datLich">
@@ -25,7 +25,7 @@
 
 <div class="row g-4">
   <!-- Form đặt lịch -->
-  <div class="col-lg-8">
+  <div class="{{ 'col-lg-8' if can_lookup else 'col-12' }}">
     <div class="card p-4">
       <form method="post" action="/dat-lich">
         <div class="mb-3">
@@ -102,6 +102,7 @@
   </div>
 
   <!-- Tra cứu lịch hẹn phía server -->
+  {% if can_lookup %}
   <div id="lookup" class="col-lg-4">
     <div class="card p-4">
       <h4 class="text-success border-bottom pb-2 mb-3">Tra cứu lịch hẹn</h4>
@@ -119,7 +120,8 @@
         <div class="list-group mt-3 small">
           {% for item in lookup_results %}
           <div class="list-group-item">
-            <div class="fw-bold text-success">SPA-{{ item.id }} · {{ statuses[item.trang_thai.name] }}</div>
+            <div class="fw-bold text-success">SPA-{{ item.id }}</div>
+            <div>Trạng thái: <strong>{{ statuses[item.trang_thai.name] }}</strong></div>
             <div>Khách: {{ item.khach_hang.name }} ({{ item.khach_hang.phone }})</div>
             <div>Dịch vụ: {{ item.dich_vu.name }}</div>
             <div>Giờ hẹn: {{ item.bat_dau.strftime('%H:%M %d/%m/%Y') }}</div>
@@ -135,6 +137,7 @@
       {% endif %}
     </div>
   </div>
+  {% endif %}
 </div>
 </main>
 {% endblock %}

@@ -10,12 +10,12 @@ from werkzeug.security import generate_password_hash
 from datetime import timedelta
 from sqlalchemy import func
 from sqlalchemy.orm import joinedload
-from src.spa_time import now_vn
+from src import time_now
 from src.models import TrangThaiDatLich
 
 
 def overview():
-    now = now_vn()
+    now = time_now()
     start = now.replace(hour=0, minute=0, second=0, microsecond=0)
     bookings = PhieuLichHen.query
     upcoming = (bookings.options(joinedload(PhieuLichHen.khach_hang),
@@ -23,7 +23,7 @@ def overview():
                 .filter(PhieuLichHen.bat_dau >= now, PhieuLichHen.trang_thai.in_([
                     TrangThaiDatLich.DANG_CHO_XAC_NHAN, TrangThaiDatLich.DA_XAC_NHAN]))
                 .order_by(PhieuLichHen.bat_dau).limit(6).all())
-    return dict(today=start, upcoming=upcoming, stats=dao.count_services_by_category(),
+    return dict(today=start, upcoming=upcoming, stats=dich_vu_service.count_services_by_category(),
                 metrics=[
                     ("Lịch hôm nay", bookings.filter(PhieuLichHen.bat_dau >= start,
                      PhieuLichHen.bat_dau < start + timedelta(days=1),
@@ -32,7 +32,8 @@ def overview():
                     ("Khách hàng", KhachHang.query.count(), "khachhang"),
                     ("Dịch vụ", DichVu.query.count(), "dichvu")])
 
-from src import app, dao, db
+from src import app, db
+from src.services import dich_vu_service
 from src.permissions import can
 from src.models import (
     Category, DichVu, KhachHang, NhanVien,
