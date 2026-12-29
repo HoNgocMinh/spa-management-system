@@ -447,6 +447,90 @@ class DatLichFlowTestCase(unittest.TestCase):
         self.assertTrue(self.client.get("/admin/statsview/export/pdf").data.startswith(b"%PDF"))
         self.assertIn("316.800", self.client.get("/admin/statsview/").text)
 
+    def test_role_permissions(self):
+        """Mỗi vai trò chỉ mở được đúng màn hình và dữ liệu theo src/permissions.py."""
+        from flask import g
+        from src.permissions import home_for
+        start = (now_vn() + timedelta(days=2)).replace(hour=9, minute=0, second=0, microsecond=0)
+        ktv2 = TaiKhoan(name="Hai", username="ktv2", password_hash="x", vai_tro=VaiTro.KY_THUAT_VIEN)
+        db.session.add(ktv2)
+        db.session.add(NhanVien(name="KTV Hai", tai_khoan=ktv2))
+        others = [TaiKhoan(name=r.value, username=r.value, password_hash="x", vai_tro=r)
+                  for r in (VaiTro.ADMIN, VaiTro.QUAN_LY, VaiTro.THU_NGAN)]
+        db.session.add_all(others)
+        db.session.add(PhieuLichHen(khach_hang_id=self.kh1_id, dich_vu_id=self.dv_id,
+            nhan_vien_thuc_hien_id=self.ktv1_id, bat_dau=start, ket_thuc=start + timedelta(hours=1),
+            trang_thai=TrangThaiDatLich.DA_XAC_NHAN))
+        db.session.commit()
+        ids = {u.username: u.id for u in TaiKhoan.query.all()}
+
+        def login(name):
+            g.pop("_login_user", None)
+            with self.client.session_transaction() as sess:
+                sess.clear()
+                sess["_user_id"] = str(ids[name])
+                sess["tai_khoan_id"] = ids[name]
+
+        pages = ["/le-tan", "/le-tan/ky-thuat-vien", "/le-tan/khach-hang", "/ky-thuat", "/lich-su",
+                 "/admin/", "/admin/phieulichhen/", "/admin/khachhang/", "/admin/dichvu/",
+                 "/admin/nhanvien/", "/admin/quydinh/", "/admin/taikhoan/", "/admin/statsview/",
+                 "/admin/billing/"]
+        desk = set(pages[:3])
+        allowed = {
+            "ADMIN": desk | set(pages[5:]),
+            "QUAN_LY": desk | set(pages[5:11]) | {"/admin/statsview/"},
+            "letan": desk,
+            "ktv1": {"/ky-thuat"},
+            "THU_NGAN": {"/admin/billing/"},
+            "kh1": {"/lich-su"},
+        }
+        for name, expected in allowed.items():
+            login(name)
+            opened = set()
+            for url in pages:
+                code = self.client.get(url).status_code
+                self.assertIn(code, (200, 403), (name, url))
+                if code == 200:
+                    opened.add(url)
+            self.assertEqual(opened, expected, name)
+            home = self.client.get(home_for(db.session.get(TaiKhoan, ids[name])), follow_redirects=True)
+            self.assertEqual(home.status_code, 200, name)
+
+        login("letan")
+        self.assertIn("KTV Lan", self.client.get(f"/le-tan/ky-thuat-vien?day={start.date()}").text)
+        self.assertIn("Tran Mai", self.client.get("/le-tan/khach-hang?q=0901").text)
+
+        login("QUAN_LY")
+        detail = self.client.get("/le-tan/1").text
+        self.assertNotIn('name="action"', detail)
+        with self.client.session_transaction() as sess:
+            token = sess["desk_token"]
+        self.assertEqual(self.client.post("/le-tan/1", data=dict(token=token, action="cancel")).status_code, 403)
+        self.assertEqual(db.session.get(PhieuLichHen, 1).trang_thai, TrangThaiDatLich.DA_XAC_NHAN)
+        self.assertEqual(self.client.post("/api/v1/dat-lich/1/xac-nhan", json={}).status_code, 403)
+
+        login("ktv1")
+        page = self.client.get("/ky-thuat").text
+        self.assertIn("Tran Mai", page)
+        self.assertNotIn("0901111111", page)
+        data = self.client.get("/api/v1/dat-lich").get_json()["data"]
+        self.assertEqual([d["id"] for d in data], [1])
+        self.assertNotIn("phone", data[0]["khach_hang"])
+        login("ktv2")
+        self.assertEqual(self.client.get("/api/v1/dat-lich").get_json()["data"], [])
+        self.assertEqual(self.client.get("/api/v1/dat-lich/1").status_code, 403)
+
+    def test_new_staff_account_gets_profile(self):
+        from src import dao
+        dao.add_user("Test", "owner", "test", None)
+        dao.check_existing_username("owner").vai_tro = VaiTro.ADMIN
+        db.session.commit()
+        self.client.post("/login", data=dict(username="owner", password="test"))
+        res = self.client.post("/admin/taikhoan/new/", data=dict(
+            name="Thu", username="thu", password="example", vai_tro="KY_THUAT_VIEN", avatar=""))
+        self.assertEqual(res.status_code, 302)
+        self.assertEqual(dao.check_existing_username("thu").nhan_vien.name, "Thu")
+
 
 if __name__ == "__main__":
     unittest.main()

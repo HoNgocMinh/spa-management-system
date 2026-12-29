@@ -11,3 +11,7 @@
 .work small{line-height:1.7}
 .work section form{width:min(100%,560px)}
 @media(max-width:560px){.work form label{flex-basis:100%}}
+
+.work .tabs{display:flex;gap:22px;flex-wrap:wrap;border-bottom:1px solid var(--line)}
+.work .tabs a{padding:10px 0;border-bottom:2px solid transparent}
+.work .tabs [aria-current]{border-color:currentColor}

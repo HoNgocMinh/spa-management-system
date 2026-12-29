@@ -1,14 +1,80 @@
-"""Các route HTML và API JSON cho luồng đặt lịch trực tuyến (bám sát sơ đồ Astah + PR #4)."""
-from datetime import datetime, timedelta
+"""Các route HTML và API JSON cho luồng đặt lịch trực tuyến."""
+from datetime import date, timedelta
 
 from flask import render_template, request, session
 from flask_login import current_user
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import joinedload
 
-from src import CURR_TZ, app, db, time_now
-from src.models import TrangThaiDatLich, VaiTro
+from src import app, db, time_now
+from src.models import PhieuLichHen, TrangThaiDatLich, VaiTro
+from src.permissions import PERMISSIONS, can
 from src.services import dat_lich_service, dich_vu_service
-from src.services.common import BookingError, booking_errors, current_account, positive_id, read_json
+from src.services.common import (
+    BookingError,
+    booking_errors,
+    current_account,
+    positive_id,
+    read_json,
+)
+
+ACTIVE_ASSIGNED_STATES = (
+    TrangThaiDatLich.DA_XAC_NHAN,
+    TrangThaiDatLich.DANG_THUC_HIEN,
+    TrangThaiDatLich.HOAN_THANH,
+)
+
+
+def booking_viewer():
+    return current_account(
+        PERMISSIONS["lich.xem"]
+        + PERMISSIONS["lich.phan_cong"]
+        + PERMISSIONS["lich.cua_toi"]
+    )
+
+
+def own_booking_filter(account):
+    if account.vai_tro in PERMISSIONS["lich.xem"]:
+        return None
+
+    if account.vai_tro == VaiTro.KY_THUAT_VIEN:
+        if account.nhan_vien is None:
+            raise BookingError(
+                "EMPLOYEE_PROFILE_REQUIRED",
+                "Chưa có hồ sơ nhân viên.",
+                409,
+            )
+
+        return db.and_(
+            PhieuLichHen.nhan_vien_thuc_hien_id
+            == account.nhan_vien.id,
+            PhieuLichHen.trang_thai.in_(
+                ACTIVE_ASSIGNED_STATES
+            ),
+        )
+
+    if account.khach_hang is None:
+        raise BookingError(
+            "CUSTOMER_PROFILE_REQUIRED",
+            "Chưa có hồ sơ khách hàng.",
+            409,
+        )
+
+    return PhieuLichHen.khach_hang_id == account.khach_hang.id
+
+
+def booking_payload(lich, account):
+    data = dat_lich_service.lich_hen_to_dict(
+        lich, include_relations=True
+    )
+
+    if account.vai_tro == VaiTro.KY_THUAT_VIEN:
+        data["khach_hang"] = {
+            "id": lich.khach_hang.id,
+            "name": lich.khach_hang.name,
+        }
+
+    return data
 
 
 @app.get("/dat-lich/khung-gio")
@@ -37,7 +103,7 @@ def trang_dat_lich():
             if matched is not None:
                 selected_service_id = matched.id
 
-    can_lookup = current_user.is_authenticated and current_user.vai_tro != VaiTro.KHACH_HANG
+    can_lookup = can(current_user, "lich.xem")
     lookup_kw = (request.args.get("lookup") or "").strip() if can_lookup else ""
     lookup_results = dat_lich_service.lookup_bookings(lookup_kw) if lookup_kw else None
 
@@ -102,83 +168,184 @@ def trang_dat_lich():
 @app.route("/api/v1/dat-lich", methods=["POST"])
 @booking_errors
 def tao_lich_hen():
-    """Khách hàng gửi yêu cầu đặt lịch qua API (bước 6–12)."""
+    """Khách hàng gửi yêu cầu đặt lịch qua API."""
+
     account = current_account(VaiTro.KHACH_HANG)
-    if account.khach_hang is None:
-        raise BookingError("CUSTOMER_PROFILE_REQUIRED", "Chưa có hồ sơ khách hàng.", 409)
-    data = read_json({"dich_vu_id", "bat_dau", "ghi_chu"})
-    service_id = positive_id(data.get("dich_vu_id"), "dich_vu_id")
-    raw_start = data.get("bat_dau")
-    try:
-        if not isinstance(raw_start, str):
-            raise ValueError()
-        start = datetime.fromisoformat(raw_start)
-        if start.utcoffset() is None:
-            raise ValueError()
-        start = start.astimezone(CURR_TZ).replace(tzinfo=None)
-        if not 1000 <= start.year < 9999:
-            raise ValueError()
-    except (TypeError, ValueError, OverflowError):
-        raise BookingError("INVALID_START_TIME", "Cần thời gian ISO 8601 có múi giờ.") from None
-    if start <= time_now():
-        raise BookingError("START_TIME_IN_PAST", "Giờ hẹn phải nằm trong tương lai.")
-    note = data.get("ghi_chu")
-    if note is not None and (not isinstance(note, str) or len(note) > 2000):
-        raise BookingError("INVALID_NOTE", "Ghi chú tối đa 2000 ký tự.")
 
-    service = dich_vu_service.get_service_by_id(service_id)
-    if service is None:
-        raise BookingError("SERVICE_NOT_FOUND", "Không tìm thấy dịch vụ.", 404)
-    try:
-        _ = start + timedelta(minutes=service.thoi_luong)
-    except OverflowError:
-        raise BookingError("INVALID_START_TIME", "Giờ kết thúc vượt phạm vi cho phép.") from None
+    data = read_json({
+        "dich_vu_id",
+        "bat_dau",
+        "ghi_chu"
+    })
 
-    dat_lich_service.lock_booking()
-    lich = dat_lich_service.save_lich_hen(account.khach_hang.id, service_id, start, account.id, note)
+    result, notified = dat_lich_service.create_appointment(
+        account, data
+    )
+
     return {
-        "data": dat_lich_service.lich_hen_to_dict(lich),
-        "message": "Đặt lịch thành công, đang chờ lễ tân xác nhận.",
+        "data": result,
+        "message": "Đặt lịch thành công, đang chờ lễ tân xác nhận."
     }, 201
 
 
 @app.get("/api/v1/dat-lich")
 @booking_errors
 def danh_sach_lich_hen():
-    """Lễ tân xem tất cả lịch hẹn (có lọc); khách chỉ xem lịch của mình."""
-    account = current_account((VaiTro.LE_TAN, VaiTro.KHACH_HANG))
-    return dat_lich_service.list_appointments(
-        account, raw_status=request.args.get("trang_thai"), raw_date=request.args.get("ngay"),
-    ), 200
+    """Danh sách lịch hẹn theo phạm vi dữ liệu của vai trò."""
 
+    account = booking_viewer()
+    query = db.select(PhieuLichHen)
+
+    scope = own_booking_filter(account)
+    if scope is not None:
+        query = query.where(scope)
+
+    raw_status = request.args.get("trang_thai")
+    if raw_status:
+        try:
+            status_enum = TrangThaiDatLich(raw_status)
+        except ValueError:
+            raise BookingError(
+                "INVALID_STATUS",
+                "Trạng thái lịch hẹn không hợp lệ."
+            ) from None
+
+        query = query.where(
+            PhieuLichHen.trang_thai == status_enum
+        )
+
+    raw_date = request.args.get("ngay")
+    if raw_date:
+        try:
+            target_day = date.fromisoformat(raw_date)
+        except ValueError:
+            raise BookingError(
+                "INVALID_DATE",
+                "Ngày lọc phải có định dạng YYYY-MM-DD."
+            ) from None
+
+        day_start, next_day_start = dat_lich_service.day_bounds(
+            target_day
+        )
+
+        query = query.where(
+            PhieuLichHen.bat_dau >= day_start,
+            PhieuLichHen.bat_dau < next_day_start,
+        )
+
+    appointments = db.session.execute(
+        query.options(
+            joinedload(PhieuLichHen.khach_hang),
+            joinedload(PhieuLichHen.dich_vu),
+            joinedload(PhieuLichHen.nhan_vien_thuc_hien),
+        ).order_by(
+            PhieuLichHen.bat_dau.asc(),
+            PhieuLichHen.id.asc()
+        )
+    ).scalars().all()
+
+    payload = {
+        "data": [
+            booking_payload(a, account)
+            for a in appointments
+        ]
+    }
+
+    if account.vai_tro in PERMISSIONS["lich.xem"]:
+        pending_count = db.session.scalar(
+            db.select(db.func.count(PhieuLichHen.id)).where(
+                PhieuLichHen.trang_thai
+                == TrangThaiDatLich.DANG_CHO_XAC_NHAN
+            )
+        ) or 0
+
+        payload["meta"] = {
+            "cho_xac_nhan_count": pending_count
+        }
+
+    return payload, 200
+    
 
 @app.get("/api/v1/dat-lich/<int:lich_hen_id>")
 @booking_errors
 def get_chi_tiet_lich_hen(lich_hen_id):
-    """Xem chi tiết lịch hẹn (14.1) và danh sách KTV khả dụng cho lễ tân (14.2)."""
-    account = current_account((VaiTro.LE_TAN, VaiTro.KHACH_HANG))
-    lich = dat_lich_service.get_chi_tiet_lich_hen(lich_hen_id, account)
-    payload = {"data": dat_lich_service.lich_hen_to_dict(lich, full=True)}
-    if account.vai_tro == VaiTro.LE_TAN:
-        payload["danh_sach_ktv"] = dat_lich_service.get_danh_sach_ktv_kha_dung(lich_hen_id)
+    """Xem chi tiết lịch hẹn (Bước 12-13); trả thêm danh sách KTV cho nhân sự điều phối."""
+    account = booking_viewer()
+    appointment = db.session.scalar(
+        db.select(PhieuLichHen)
+        .options(
+            joinedload(PhieuLichHen.khach_hang),
+            joinedload(PhieuLichHen.dich_vu),
+            joinedload(PhieuLichHen.nhan_vien_thuc_hien),
+        )
+        .where(PhieuLichHen.id == lich_hen_id)
+    )
+    if appointment is None:
+        raise BookingError("APPOINTMENT_NOT_FOUND", "Không tìm thấy lịch hẹn.", 404)
+    scope = own_booking_filter(account)
+    if scope is not None and db.session.scalar(
+            db.select(PhieuLichHen.id).where(PhieuLichHen.id == lich_hen_id, scope)) is None:
+        raise BookingError("FORBIDDEN", "Bạn không thể xem lịch hẹn này.", 403)
+
+    payload = {"data": booking_payload(appointment, account)}
+    if account.vai_tro in PERMISSIONS["ktv.xem"]:
+        daily_limit = dat_lich_service.get_daily_customer_limit()
+        payload["danh_sach_ktv"] = dat_lich_service.danh_sach_ktv(
+          appointment.bat_dau,
+          appointment.ket_thuc,
+          daily_limit
+    )
     return payload, 200
 
 
-@app.post("/api/v1/dat-lich/<int:lich_hen_id>/xac-nhan", endpoint="xacNhanDatLich")
+@app.post(
+    "/api/v1/dat-lich/<int:lich_hen_id>/xac-nhan",
+    endpoint="xacNhanDatLich"
+)
 @booking_errors
 def xac_nhan_dat_lich(lich_hen_id):
-    """Lễ tân gán KTV và xác nhận lịch hẹn (bước 15–15.1)."""
-    current_account(VaiTro.LE_TAN)
+    """Phân công KTV và xác nhận lịch hẹn."""
+
+    if db.engine.dialect.name == "mysql":
+        db.session.connection(
+            execution_options={
+                "isolation_level": "READ COMMITTED"
+            }
+        )
+
+    current_account(PERMISSIONS["lich.sua"])
+
     data = read_json({"nhan_vien_thuc_hien_id"})
-    ma_nv = positive_id(data.get("nhan_vien_thuc_hien_id"), "nhan_vien_thuc_hien_id")
-    lich = dat_lich_service.update_lich_hen(lich_hen_id, trang_thai=TrangThaiDatLich.DA_XAC_NHAN, ma_nv=ma_nv)
-    return {"data": dat_lich_service.lich_hen_to_dict(lich), "message": "Xác nhận lịch hẹn thành công."}, 200
+    ma_nv = positive_id(
+        data.get("nhan_vien_thuc_hien_id"),
+        "nhan_vien_thuc_hien_id"
+    )
+
+    result, notified = dat_lich_service.confirm_appointment(
+        lich_hen_id, ma_nv
+    )
+
+    return {
+        "data": result,
+        "message": "Xác nhận lịch hẹn thành công."
+    }, 200
 
 
-@app.post("/api/v1/dat-lich/<int:lich_hen_id>/tu-choi", endpoint="tuChoiDatLich")
+@app.post(
+    "/api/v1/dat-lich/<int:lich_hen_id>/tu-choi",
+    endpoint="tuChoiDatLich"
+)
 @booking_errors
 def tu_choi_dat_lich(lich_hen_id):
-    """Lễ tân từ chối lịch hẹn đang chờ xác nhận (bước 17–17.1)."""
-    current_account(VaiTro.LE_TAN)
-    lich = dat_lich_service.update_lich_hen(lich_hen_id, trang_thai=TrangThaiDatLich.DA_HUY)
-    return {"data": dat_lich_service.lich_hen_to_dict(lich), "message": "Đã từ chối lịch hẹn."}, 200
+    """Từ chối lịch hẹn đang chờ xác nhận."""
+
+    current_account(PERMISSIONS["lich.sua"])
+
+    result = dat_lich_service.reject_appointment(
+        lich_hen_id
+    )
+
+    return {
+        "data": result,
+        "message": "Đã từ chối lịch hẹn."
+    }, 200

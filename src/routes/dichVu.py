@@ -4,7 +4,7 @@ import math
 from flask import jsonify, render_template, request
 
 from src import app
-from src.models import VaiTro
+from src.permissions import PERMISSIONS
 from src.services import dich_vu_service
 from src.services.common import current_account, read_json, service_errors
 
@@ -62,7 +62,7 @@ def get_chi_tiet_dich_vu(dich_vu_id):
 @service_errors
 def tao_dich_vu():
     """Quản lý tạo mới dịch vụ qua API."""
-    current_account(VaiTro.QUAN_LY)
+    current_account(PERMISSIONS["danh_muc"])
     data = read_json(dich_vu_service.ALLOWED_FIELDS)
     result = dich_vu_service.create_service(data)
     return {"data": result}, 201
@@ -72,7 +72,7 @@ def tao_dich_vu():
 @service_errors
 def cap_nhat_dich_vu(dich_vu_id):
     """Quản lý cập nhật thông tin dịch vụ qua API."""
-    current_account(VaiTro.QUAN_LY)
+    current_account(PERMISSIONS["danh_muc"])
     data = read_json(dich_vu_service.ALLOWED_FIELDS)
     result = dich_vu_service.update_service(dich_vu_id, data)
     return {"data": result}, 200

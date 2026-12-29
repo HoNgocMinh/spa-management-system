@@ -4,9 +4,9 @@ from flask import flash, redirect, render_template, request, session
 from flask_login import current_user, login_required, login_user, logout_user
 
 from src import app, db, login_manager
-from src.models import VaiTro
 from src.services import auth_service, dich_vu_service
 
+from src.permissions import can, home_for, menu_for
 
 def _parse_positive_int(raw, default=None):
     """Chuyển tham số query sang số nguyên dương, trả về default nếu không hợp lệ."""
@@ -65,15 +65,7 @@ def process_login():
 
     if next_url:
         return redirect(next_url)
-    if user.vai_tro == VaiTro.LE_TAN:
-        return redirect("/le-tan")
-    if user.vai_tro == VaiTro.KY_THUAT_VIEN:
-        return redirect("/ky-thuat")
-    if user.vai_tro == VaiTro.THU_NGAN:
-        return redirect("/admin/billing/")
-    if user.vai_tro == VaiTro.ADMIN:
-        return redirect("/admin")
-    return redirect("/")
+    return redirect(home_for(user))
 
 
 @app.route("/logout")
@@ -150,6 +142,8 @@ def common_responses():
     """Đưa danh sách danh mục dùng chung vào mọi template."""
     return {
         "categories": dich_vu_service.load_categories(),
+        "can": lambda permission: can(current_user, permission),
+        "menu": lambda: menu_for(current_user),
     }
 
 

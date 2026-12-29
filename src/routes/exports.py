@@ -2,13 +2,12 @@ from io import BytesIO
 from pathlib import Path
 from flask import request, send_file, abort
 from src import app
-from src.models import VaiTro
 from src.reports import annual_report
-from src.routes.workspace import roles
+from src.routes.workspace import need
 
 
 @app.get("/admin/statsview/export/<fmt>")
-@roles(VaiTro.ADMIN)
+@need("thong_ke")
 def download_report(fmt):
     r = annual_report(request.args.get("year",type=int),month=request.args.get("month",type=int))
     period = str(r["year"]) + (f'-{r["month"]:02}' if r["month"] else "")
