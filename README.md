@@ -40,4 +40,4 @@ Sau khi cài đủ requirements.txt, chạy create_admin.py cho bản SQLite m�
 4. Thu ngân mở /admin/billing/, chọn Lập hóa đơn rồi chọn các phiếu cùng khách. Ví dụ trên SQLite mặc định dùng AN10 hoặc AN20. Cấu hình biến môi trường SPA_COUPONS theo mẫu AN10:10,AN20:20. Với DATABASE_URL phải cấu hình rõ mã. Không cộng dồn với tỷ lệ thủ công. Chỉ xác nhận khi thực nhận tiền.
 5. Quản trị mở /admin/statsview/ để chọn tháng, năm, xem danh sách hóa đơn đã thu và xuất báo cáo Excel hoặc PDF. Chế độ minh họa không xuất báo cáo.
 
-Thông báo hiển thị trên web. Muốn gửi email cần đặt RECEPTION_EMAIL, SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, SMTP_FROM và SMTP_USE_TLS. Chỉ gửi xác nhận qua email khi hồ sơ khách có email. Để trống SMTP_HOST trong môi trường thử. Không chia sẻ mật khẩu hay thư mục instance.
+Thông báo hiển thị trên web. Không chia sẻ mật khẩu hay thư mục instance.
