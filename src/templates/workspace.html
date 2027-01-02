@@ -6,9 +6,17 @@
 <link rel="stylesheet" href="/static/zen/workspace.css">
 <div class="banner datLich"><h1>{{title}}</h1></div>
 <main class="wrap work">
+{% if can('lich.xem') and mode in ['desk','edit','staff','customers'] %}
+<p class="tabs">
+<a href="/le-tan" {{'aria-current=page'|safe if mode in ['desk','edit']}}>Lịch hẹn</a>
+<a href="/le-tan/ky-thuat-vien" {{'aria-current=page'|safe if mode=='staff'}}>Kỹ thuật viên</a>
+<a href="/le-tan/khach-hang" {{'aria-current=page'|safe if mode=='customers'}}>Khách hàng</a>
+</p>
+{% endif %}
 {% if mode=='missing' %}<p>Chưa liên kết hồ sơ nhân viên. Quản trị viên cần gắn tài khoản này trong mục Nhân viên.</p>{% endif %}
 {% if mode=='desk' %}
 <p role="status"><a href="/le-tan?state=DANG_CHO_XAC_NHAN">{{pending}} lịch chờ xác nhận →</a></p>
+{% if can('lich.sua') %}
 <details><summary>Tạo lịch tại quầy</summary>
 <form method="post">{{ token_field() }}
 <label>Họ tên<input name="name" required maxlength="100"></label>
@@ -19,6 +27,7 @@
 <label>Giờ<input name="slot" type="time" required></label>
 <label>Ghi chú<input name="notes" maxlength="2000"></label>
 <button class="btn btn-primary">Tạo lịch</button></form></details>
+{% endif %}
 <form><label>Ngày hẹn<input name="day" type="date" value="{{day}}"></label>
 <label>Trạng thái<select name="state"><option value="">Tất cả</option>{% for k,v in labels.items() %}<option value="{{k}}" {{'selected' if request.args.state==k}}>{{v}}</option>{% endfor %}</select></label>
 <button class="btn">Lọc lịch</button><a href="/le-tan">Xem tất cả</a></form>
@@ -27,6 +36,10 @@
 <a href="/le-tan">← Danh sách lịch</a>
 <h2>{{item.khach_hang.name}} · {{item.khach_hang.phone}}</h2>
 <p>{{item.dich_vu.name}} · {{item.bat_dau.strftime('%H:%M · %d/%m/%Y')}} · {{labels[item.trang_thai.name]}}</p>
+{% if not can('lich.sua') %}
+<p>Kỹ thuật viên · {{item.nhan_vien_thuc_hien.name if item.nhan_vien_thuc_hien else 'Chờ phân công'}}</p>
+<p>Ghi chú · {{item.ghi_chu or '—'}}</p>
+{% else %}
 <form method="post">{{token_field()}}
 {% if item.trang_thai.name in ['DANG_CHO_XAC_NHAN','DA_XAC_NHAN'] %}
 {{service_field(item.dich_vu_id)}}
@@ -41,16 +54,38 @@
 {% endif %}
 {% if item.trang_thai.name in ['DA_XAC_NHAN','DANG_THUC_HIEN'] %}<button class="btn" formnovalidate name="action" value="finish">Hoàn thành dịch vụ</button>{% endif %}
 </form>
+{% endif %}
 {% if item.phieu_dich_vu %}<h2>Phiếu dịch vụ</h2><p>Ghi chú · {{item.phieu_dich_vu.ghi_chu or '—'}}</p><p>Phản hồi · {{item.phieu_dich_vu.phan_hoi_khach_hang or '—'}}</p>{% endif %}
+{% elif mode=='staff' %}
+<form><label>Ngày làm việc<input name="day" type="date" value="{{day}}"></label><button class="btn">Xem</button></form>
+{% for t in techs %}
+{% set jobs = schedule.get(t.id, []) %}
+<section><div><h2>{{t.name}}</h2>
+<p>{{t.phone or 'Chưa có số điện thoại'}} · {{jobs|length}}/{{limit}} khách trong ngày</p>
+{% for a in jobs %}<p><a href="/le-tan/{{a.id}}">{{a.bat_dau.strftime('%H:%M')}} – {{a.ket_thuc.strftime('%H:%M')}} · {{a.dich_vu.name}} · {{a.khach_hang.name}}</a> · {{labels[a.trang_thai.name]}}</p>
+{% else %}<p>Chưa có lịch trong ngày.</p>{% endfor %}</div></section>
+{% else %}<p>Chưa có kỹ thuật viên nào.</p>{% endfor %}
+{% elif mode=='customers' %}
+<form><label>Tên hoặc số điện thoại<input name="q" value="{{keyword}}"></label><button class="btn">Tìm</button><a href="/le-tan/khach-hang">Xem tất cả</a></form>
+{% for c in customers.items %}
+<section><div><h2>{{c.name}}</h2><p>{{c.phone}} · {{c.email or 'Chưa có email'}}</p></div></section>
+{% else %}<p>Không tìm thấy khách hàng.</p>{% endfor %}
+<p class="tabs">{% for p in customers.iter_pages() %}{% if p %}<a href="?page={{p}}&q={{keyword|urlencode}}" {{'aria-current=page'|safe if p==customers.page}}>{{p}}</a>{% else %}<span>…</span>{% endif %}{% endfor %}</p>
 {% elif mode!='missing' %}
+{% if mode=='tech' %}
+<p class="tabs"><a href="/ky-thuat" {{'aria-current=page'|safe if not done}}>Cần làm</a>
+<a href="/ky-thuat?tab=done" {{'aria-current=page'|safe if done}}>Đã hoàn thành</a></p>
+<form>{% if done %}<input type="hidden" name="tab" value="done">{% endif %}
+<label>Ngày hẹn<input name="day" type="date" value="{{day or ''}}"></label><button class="btn">Lọc</button></form>
+{% endif %}
 {% if mode=='history' %}<p>Lịch đặt trực tuyến bằng tài khoản này. Trạng thái thay đổi khi spa xác nhận hoặc cập nhật lịch.</p><a class="btn" href="/dat-lich">Đặt lịch mới</a>{% endif %}
 {% for a in items %}
 <section><div><small>SPA-{{a.id}} · {{a.bat_dau.strftime('%d/%m/%Y · %H:%M')}} – {{a.ket_thuc.strftime('%H:%M')}}</small>
 <h2>{{a.dich_vu.name}}</h2>
-{% if mode!='history' %}<p>{{a.khach_hang.name}} · {{a.khach_hang.phone}} · {{'Tại quầy' if a.nguon_dat.name=='TAI_QUAY' else 'Trực tuyến'}}</p>{% endif %}
+{% if mode!='history' %}<p>{{a.khach_hang.name}}{% if mode!='tech' %} · {{a.khach_hang.phone}}{% endif %} · {{'Tại quầy' if a.nguon_dat.name=='TAI_QUAY' else 'Trực tuyến'}}</p>{% endif %}
 {{labels[a.trang_thai.name]}} · {{a.nhan_vien_thuc_hien.name if a.nhan_vien_thuc_hien else 'Chờ phân công'}}
 {% if mode=='tech' %}<p>Yêu cầu · {{a.ghi_chu or '—'}}</p>{% endif %}</div>
-{% if mode=='desk' %}<a class="btn" href="/le-tan/{{a.id}}">Chi tiết & phân công</a>
+{% if mode=='desk' %}<a class="btn" href="/le-tan/{{a.id}}">{{'Chi tiết & phân công' if can('lich.sua') else 'Chi tiết'}}</a>
 {% elif mode=='tech' %}
 {% if not a.phieu_dich_vu %}
 <form method="post">{{token_field()}}<input type="hidden" name="id" value="{{a.id}}">

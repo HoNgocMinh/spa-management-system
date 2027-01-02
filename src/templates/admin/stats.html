@@ -38,7 +38,7 @@ window.addEventListener('storage', e => {
 <a class="btn" href="/admin/statsview/export/{{fmt}}?year={{r.year}}&month={{r.month or 0}}">{{title}}</a> {% endfor %}</p>
 <details><summary>Hóa đơn đã thanh toán ({{r.invoices}})</summary>
 <div class="table-responsive"><table class="table"><thead><tr><th>Mã</th><th>Thời điểm</th><th>Thực thu</th></tr></thead><tbody>
-{% for id,dt,amount in r.bills %}<tr><td><a href="/admin/billing/?q={{id}}&id={{id}}">#{{id}}</a></td><td>{{dt.strftime('%d/%m/%Y %H:%M')}}</td><td>{{money(amount|int)}}</td></tr>
+{% for id,dt,amount in r.bills %}<tr><td>{% if can('hoa_don') %}<a href="/admin/billing/?q={{id}}&id={{id}}">#{{id}}</a>{% else %}#{{id}}{% endif %}</td><td>{{dt.strftime('%d/%m/%Y %H:%M')}}</td><td>{{money(amount|int)}}</td></tr>
 {% else %}<tr><td colspan="3">Hãy chọn kỳ khác để xem báo cáo.</td></tr>{% endfor %}
 </tbody></table></div></details>
 {% endif %}

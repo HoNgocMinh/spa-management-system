@@ -16,6 +16,7 @@ def main():
             ("letan", "Lễ tân", VaiTro.LE_TAN),
             ("ktv", "Kỹ thuật viên", VaiTro.KY_THUAT_VIEN),
             ("thungan", "Thu ngân", VaiTro.THU_NGAN),
+            ("quanly", "Quản lý", VaiTro.QUAN_LY),
         ]:
             if TaiKhoan.query.filter_by(username=username).first():
                 print("Đã có tài khoản", username)

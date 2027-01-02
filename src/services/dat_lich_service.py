@@ -11,7 +11,7 @@ from src.models import (
     DichVu, KhachHang, NguonDat, NhanVien, PhieuLichHen,
     QuyDinh, TaiKhoan, TrangThaiDatLich as TT, VaiTro,
 )
-from src.services.common import BookingError
+from src.services.common import BookingError, positive_id
 from src.services.dich_vu_service import get_service_by_id
 
 TIME_SLOTS = ("09:00", "10:30", "12:00", "13:30", "14:00", "15:30", "17:00", "18:30")
@@ -19,8 +19,15 @@ TRANG_THAI_DA_GAN = (TT.DA_XAC_NHAN, TT.DANG_THUC_HIEN, TT.HOAN_THANH)
 TRANG_THAI_DANG_GIU = (TT.DANG_CHO_XAC_NHAN, TT.DA_XAC_NHAN, TT.DANG_THUC_HIEN)
 
 
-def lich_hen_to_dict(lich: PhieuLichHen, full: bool = False) -> dict:
-    """Chuyển PhieuLichHen sang dict JSON (full=True kèm khách, dịch vụ, KTV)."""
+def lich_hen_to_dict(
+    lich: PhieuLichHen,
+    full: bool = False,
+    *,
+    include_relations: Optional[bool] = None
+) -> dict:
+    """Chuyển PhieuLichHen sang dict JSON."""
+    if include_relations is not None:
+        full = include_relations
     data = {
         "id": lich.id, "khach_hang_id": lich.khach_hang_id,
         "dich_vu_id": lich.dich_vu_id, "nhan_vien_thuc_hien_id": lich.nhan_vien_thuc_hien_id,
@@ -101,6 +108,14 @@ def _ktv_kha_dung_trong_khung_gio(start: datetime, end: datetime, limit: int) ->
                     "gioi_han_ngay": limit, "bi_trung_gio": busy, "kha_dung": (not busy) and count < limit})
     return out
 
+def danh_sach_ktv(
+    start: datetime,
+    end: datetime,
+    daily_limit: int
+) -> list[dict]:
+    return _ktv_kha_dung_trong_khung_gio(
+        start, end, daily_limit
+    )
 
 # Bước 7: checkTrungGio(maKH, maDichVu, thoiGian)
 def check_trung_gio(ma_kh: Optional[int], ma_dich_vu: int, bat_dau: datetime, web: bool = False) -> tuple[bool, str]:
@@ -317,3 +332,91 @@ def list_appointments(account: TaiKhoan, raw_status: Optional[str] = None, raw_d
         payload["meta"] = {"cho_xac_nhan_count": db.session.scalar(
             db.select(db.func.count(PhieuLichHen.id)).where(PhieuLichHen.trang_thai == TT.DANG_CHO_XAC_NHAN)) or 0}
     return payload
+
+
+def create_appointment(account: TaiKhoan, data: dict):
+    if account.khach_hang is None:
+        raise BookingError(
+            "CUSTOMER_PROFILE_REQUIRED",
+            "Chưa có hồ sơ khách hàng.",
+            409
+        )
+
+    service_id = positive_id(
+        data.get("dich_vu_id"), "dich_vu_id"
+    )
+
+    service = get_service_by_id(service_id)
+    if service is None:
+        raise BookingError(
+            "SERVICE_NOT_FOUND",
+            "Không tìm thấy dịch vụ.",
+            404
+        )
+
+    raw_start = data.get("bat_dau")
+
+    try:
+        start = datetime.fromisoformat(raw_start)
+        if start.tzinfo is not None:
+            start = start.astimezone(CURR_TZ).replace(
+                tzinfo=None
+            )
+    except (ValueError, TypeError):
+        raise BookingError(
+            "INVALID_DATETIME",
+            "Thời gian đặt lịch không hợp lệ."
+        ) from None
+
+    if start <= time_now() or start.year >= 9999:
+        raise BookingError(
+            "INVALID_START_TIME",
+            "Thời gian hẹn phải nằm trong tương lai."
+        )
+
+    notes = data.get("ghi_chu")
+
+    if notes is not None:
+        if not isinstance(notes, str) or len(notes) > 2000:
+            raise BookingError(
+                "INVALID_NOTES",
+                "Ghi chú không hợp lệ hoặc vượt quá 2000 ký tự."
+            )
+
+    lock_booking()
+
+    lich = save_lich_hen(
+        ma_kh=account.khach_hang.id,
+        ma_dich_vu=service_id,
+        bat_dau=start,
+        nguoi_tao_id=account.id,
+        ghi_chu=notes
+    )
+
+    return lich_hen_to_dict(lich, full=True), False
+
+
+def confirm_appointment(
+    lich_hen_id: int,
+    employee_id: int
+):
+    lock_booking()
+
+    lich = update_lich_hen(
+        ma_lich_hen=lich_hen_id,
+        trang_thai=TT.DA_XAC_NHAN,
+        ma_nv=employee_id
+    )
+
+    return lich_hen_to_dict(lich, full=True), False
+
+
+def reject_appointment(lich_hen_id: int):
+    lock_booking()
+
+    lich = update_lich_hen(
+        ma_lich_hen=lich_hen_id,
+        trang_thai=TT.DA_HUY
+    )
+
+    return lich_hen_to_dict(lich, full=True)

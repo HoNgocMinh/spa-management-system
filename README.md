@@ -30,9 +30,27 @@ Tài khoản mới dùng hàm băm của Werkzeug. Tài khoản MD5 cũ được
 
 Đăng nhập bằng tài khoản ADMIN hoặc THU_NGAN, mở /admin/billing/. Trong Lập hóa đơn, tạo phiếu từ lịch đã hoàn thành có kỹ thuật viên nếu chưa có phiếu. Kiểm tra giá dịch vụ hiện hành. Chọn các phiếu cùng khách, nhập giảm giá và lập hóa đơn. Chỉ xác nhận sau khi thực nhận tiền. Trang ghi nhận thanh toán tại quầy, không kết nối cổng thanh toán. Tab thống kê đang mở trong cùng trình duyệt sẽ chuyển sang số liệu thật năm hiện tại khi nhận sự kiện thanh toán.
 
+## Phân quyền
+
+Toàn bộ quyền khai báo trong `src/permissions.py`. Muốn đổi quyền của vai trò nào thì sửa tại đó.
+
+| Chức năng | Admin | Quản lý | Lễ tân | Kỹ thuật viên | Thu ngân | Khách |
+|---|---|---|---|---|---|---|
+| Danh sách lịch hẹn toàn spa | Có | Chỉ xem | Có | | | |
+| Tạo, phân công, hủy lịch | Có | | Có | | | |
+| Lịch được giao cho mình, lập phiếu dịch vụ | | | | Có | | |
+| Danh sách kỹ thuật viên, khách hàng tại quầy | Có | Có | Có | | | |
+| Lập hóa đơn, thu tiền | Có | | | | Có | |
+| Tổng quan, thống kê, xuất báo cáo | Có | Có | | | | |
+| Danh mục, dịch vụ, nhân viên, khách hàng, quy định | Có | Có | | | | |
+| Tài khoản và gán vai trò | Có | | | | | |
+| Lịch của tôi | | | | | | Có |
+
+Khi tạo tài khoản nhân sự trong Quản trị → Tài khoản, hồ sơ nhân viên được tạo tự động.
+
 ## Các luồng nghiệp vụ theo sơ đồ
 
-Sau khi cài đủ requirements.txt, chạy create_admin.py cho bản SQLite mới. Có thể chạy thêm `.venv\Scripts\python.exe create_staff.py` để đặt mật khẩu riêng cho letan, ktv và thungan. Công cụ không đổi tài khoản có sẵn. Hoặc dùng Quản trị → Tài khoản rồi liên kết tài khoản với hồ sơ trong Nhân viên.
+Sau khi cài đủ requirements.txt, chạy create_admin.py cho bản SQLite mới. Có thể chạy thêm `.venv\Scripts\python.exe create_staff.py` để đặt mật khẩu riêng cho letan, ktv, thungan và quanly. Công cụ không đổi tài khoản có sẵn. Hoặc dùng Quản trị → Tài khoản (hồ sơ nhân viên được tạo tự động).
 
 1. Khách đăng nhập rồi đặt lịch. Xem Lịch của tôi tại /lich-su. Lịch cũ đặt ẩn danh không tự nhận theo số điện thoại.
 2. Lễ tân mở /le-tan để xem lịch chờ, tạo lịch tại quầy, đổi giờ, chọn kỹ thuật viên, xác nhận hoặc hủy. Giới hạn tối đa 5 khách mỗi kỹ thuật viên trong ngày, có thể đặt thấp hơn trong Quy định.

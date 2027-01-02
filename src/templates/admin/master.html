@@ -3,13 +3,13 @@
 {% block head_tail %}{{super()}}<link rel="stylesheet" href="/static/zen/admin.css"><link rel="stylesheet" href="/static/zen/type.css">{% endblock %}
 {% block page_body %}
 <header class="mast">
-<a class="brand" href="{{'/admin/' if current_user.vai_tro.name=='ADMIN' else '/admin/billing/'}}">An Spa</a>
+<a class="brand" href="{{'/admin/' if can('tong_quan') else '/admin/billing/'}}">An Spa</a>
 <a href="/">Xem website ↗</a>
 <a href="/logout">Đăng xuất</a>
 </header>
 <nav class="links" aria-label="Quản trị">
-{% if current_user.vai_tro.name=="ADMIN" %}<a href="/le-tan">Lễ tân</a>{% endif %}
-{% for key,label in [('admin','Tổng quan'),('phieulichhen','Lịch hẹn'),('khachhang','Khách hàng'),('dichvu','Dịch vụ'),('category','Danh mục'),('nhanvien','Nhân viên'),('taikhoan','Tài khoản'),('quydinh','Quy định'),('billing','Hóa đơn'),('statsview','Thống kê')] if current_user.vai_tro.value=='ADMIN' or key=='billing' %}
+{% for label,href in menu() if not href.startswith('/admin') %}<a href="{{href}}">{{label}}</a>{% endfor %}
+{% for key,label,permission in [('admin','Tổng quan','tong_quan'),('phieulichhen','Lịch hẹn','lich.quan_tri'),('khachhang','Khách hàng','khach.quan_tri'),('dichvu','Dịch vụ','danh_muc'),('category','Danh mục','danh_muc'),('nhanvien','Nhân viên','nhan_su'),('taikhoan','Tài khoản','tai_khoan'),('quydinh','Quy định','quy_dinh'),('billing','Hóa đơn','hoa_don'),('statsview','Thống kê','thong_ke')] if can(permission) %}
 <a href="/admin/{{key+'/' if key!='admin' else ''}}" {% if admin_view.endpoint==key %}aria-current="page"{% endif %}>{{label}}</a>
 {% endfor %}
 </nav>
