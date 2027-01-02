@@ -188,7 +188,7 @@ def technician_list():
 @need("khach.xem")
 def customer_list():
     keyword = request.args.get("q", "").strip()
-    query = KhachHang.query
+    query = KhachHang.query.filter_by(is_deleted=False)
     if keyword:
         query = query.filter(db.or_(KhachHang.name.contains(keyword, autoescape=True),
                                     KhachHang.phone.contains(keyword, autoescape=True)))
@@ -212,6 +212,8 @@ def manage(ident):
             item.trang_thai = State.HOAN_THANH
         elif action == "save":
             service = db.get_or_404(DichVu, request.form.get("service", type=int))
+            if service.is_deleted and service.id != item.dich_vu_id:
+                abort(404)
             start = datetime.fromisoformat(request.form.get("start",""))
             if start.tzinfo or start <= time_now() or start.year >= 9999:
                 raise ValueError("Chọn thời gian trong tương lai.")

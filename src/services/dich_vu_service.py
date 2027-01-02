@@ -17,7 +17,7 @@ ALLOWED_FIELDS = {"name", "gia", "thoi_luong", "category_id", "description"}
 
 
 def service_stmt(kw: Optional[str] = None, cate_id: Optional[int] = None):
-    stmt = db.select(DichVu).join(DichVu.category)
+    stmt = db.select(DichVu).join(DichVu.category).where(DichVu.is_deleted.is_(False))
     if kw and kw.strip():
         stmt = stmt.where(DichVu.name.ilike(f"%{kw.strip()}%"))
     if cate_id is not None and cate_id > 0:
@@ -46,8 +46,10 @@ def load_services(kw: Optional[str] = None, cate_id: Optional[int] = None, page:
 
 
 def load_all_services() -> list[DichVu]:
+    """Lấy toàn bộ dịch vụ chưa bị xóa mềm, sắp xếp theo danh mục và ID."""
     stmt = (
         db.select(DichVu)
+        .where(DichVu.is_deleted.is_(False))
         .options(joinedload(DichVu.category))
         .order_by(DichVu.category_id, DichVu.id)
     )
@@ -59,14 +61,19 @@ def count_services(kw: Optional[str] = None, cate_id: Optional[int] = None) -> i
     return db.session.scalar(db.select(func.count()).select_from(sub_query)) or 0
 
 
-def get_service_by_id(service_id: int) -> Optional[DichVu]:
-    return db.session.get(DichVu, service_id)
+def get_service_by_id(service_id: int, include_deleted: bool = False) -> Optional[DichVu]:
+    """Lấy dịch vụ theo ID; mặc định trả về None nếu đã xóa mềm."""
+    service = db.session.get(DichVu, service_id)
+    if service is None or (service.is_deleted and not include_deleted):
+        return None
+    return service
 
 
 def count_services_by_category():
+    """Đếm số dịch vụ đang hoạt động (chưa xóa mềm) trong từng danh mục."""
     return (
         db.session.query(Category.id, Category.name, func.count(DichVu.id))
-        .outerjoin(DichVu, DichVu.category_id == Category.id)
+        .outerjoin(DichVu, db.and_(DichVu.category_id == Category.id, DichVu.is_deleted.is_(False)))
         .group_by(Category.id, Category.name)
         .order_by(Category.id)
         .all()
@@ -140,7 +147,7 @@ def create_service(data: dict) -> dict:
 def update_service(dich_vu_id: int, data: dict) -> dict:
     if not data:
         raise BookingError("EMPTY_BODY", "Cần gửi ít nhất một trường để cập nhật.")
-    dich_vu = db.session.get(DichVu, dich_vu_id)
+    dich_vu = get_service_by_id(dich_vu_id)
     if dich_vu is None:
         raise BookingError("DICH_VU_NOT_FOUND", "Không tìm thấy dịch vụ.", 404)
     cleaned = kiem_tra_du_lieu_dich_vu(data)

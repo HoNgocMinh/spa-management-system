@@ -121,8 +121,8 @@ def danh_sach_ktv(
 def check_trung_gio(ma_kh: Optional[int], ma_dich_vu: int, bat_dau: datetime, web: bool = False) -> tuple[bool, str]:
     """Kiểm tra khách không trùng giờ, dịch vụ không bận và khung giờ còn KTV khả dụng."""
     if bat_dau <= time_now():
-        return False, "Giờ hẹn phải nằm trong tương lai."
-    dv = db.session.get(DichVu, ma_dich_vu)
+        return False, "Giờ hẹn không được bé hơn giờ hiện tại"
+    dv = get_service_by_id(ma_dich_vu)
     if dv is None:
         return False, "Không tìm thấy dịch vụ."
     ket_thuc = bat_dau + timedelta(minutes=dv.thoi_luong)
@@ -207,7 +207,8 @@ def create_web_booking(
         customer = KhachHang(name=name, phone=phone, email=email, address=addr)
         db.session.add(customer)
         db.session.flush()
-    elif source == NguonDat.TAI_QUAY or (nguoi_tao_id and customer.tai_khoan_id == nguoi_tao_id):
+    elif customer.is_deleted or source == NguonDat.TAI_QUAY or (nguoi_tao_id and customer.tai_khoan_id == nguoi_tao_id):
+        customer.is_deleted = False
         customer.name = name
         if email:
             customer.email = email
@@ -335,7 +336,7 @@ def list_appointments(account: TaiKhoan, raw_status: Optional[str] = None, raw_d
 
 
 def create_appointment(account: TaiKhoan, data: dict):
-    if account.khach_hang is None:
+    if account.khach_hang is None or account.khach_hang.is_deleted:
         raise BookingError(
             "CUSTOMER_PROFILE_REQUIRED",
             "Chưa có hồ sơ khách hàng.",

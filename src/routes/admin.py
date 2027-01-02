@@ -1,7 +1,8 @@
-from flask import redirect, session, abort, request
+from flask import redirect, session, abort, request, flash
 from src.reports import annual_report
 from flask_admin import Admin, AdminIndexView, BaseView, expose
-from flask_admin.contrib.sqla import ModelView
+from flask_admin.contrib.sqla import ModelView, tools
+from flask_admin.actions import action
 from flask_login import current_user, logout_user
 from wtforms import PasswordField
 from wtforms.validators import NumberRange
@@ -29,8 +30,8 @@ def overview():
                      PhieuLichHen.bat_dau < start + timedelta(days=1),
                      PhieuLichHen.trang_thai != TrangThaiDatLich.DA_HUY).count(), "phieulichhen"),
                     ("Chờ xác nhận", bookings.filter_by(trang_thai=TrangThaiDatLich.DANG_CHO_XAC_NHAN).count(), "phieulichhen"),
-                    ("Khách hàng", KhachHang.query.count(), "khachhang"),
-                    ("Dịch vụ", DichVu.query.count(), "dichvu")])
+                    ("Khách hàng", KhachHang.query.filter_by(is_deleted=False).count(), "khachhang"),
+                    ("Dịch vụ", DichVu.query.filter_by(is_deleted=False).count(), "dichvu")])
 
 from src import app, db
 from src.services import dich_vu_service
@@ -78,7 +79,7 @@ class AdminView(Guarded, ModelView):
         nhan_vien_thuc_hien="Kỹ thuật viên", bat_dau="Bắt đầu", ket_thuc="Kết thúc",
         trang_thai="Trạng thái", nguon_dat="Nguồn đặt", ghi_chu="Ghi chú", nguoi_tao="Người tạo",
         ty_le_vat="VAT (%)", gioi_han_khach_ngay_nvien="Khách / ngày / nhân viên",
-        ty_le_giam_gia_toi_da="Giảm tối đa (%)", updated_at="Cập nhật")
+        ty_le_giam_gia_toi_da="Giảm tối đa (%)", updated_at="Cập nhật", is_deleted="Trạng thái")
 
 
 class CategoryView(AdminView):
@@ -89,14 +90,49 @@ class CategoryView(AdminView):
     form_excluded_columns = ["dich_vu"]
 
 
-class DichVuView(AdminView):
+class SoftDeleteMixin:
+    """Xóa mềm bằng cờ is_deleted và ẩn bản ghi đã xóa khỏi danh sách Flask-Admin."""
+    fast_mass_delete = False
+    column_formatters = {
+        "is_deleted": lambda v, c, m, p: "Ngừng hoạt động" if m.is_deleted else "Đang hoạt động",
+    }
+
+    def delete_model(self, model):
+        try:
+            self.on_model_delete(model)
+            model.is_deleted = True
+            self.session.commit()
+        except Exception as ex:
+            if not self.handle_view_exception(ex):
+                flash(f"Không thể xóa bản ghi: {ex}", "error")
+            self.session.rollback()
+            return False
+        self.after_model_delete(model)
+        return True
+    @action("restore", "Khôi phục", "Khôi phục các bản ghi đã chọn?")
+    def action_restore(self, ids):
+        try:
+            items = (
+                tools.get_query_for_ids(self.get_query(), self.model, ids)
+                .filter(self.model.is_deleted.is_(True))
+                .all()
+            )
+            for item in items:
+                item.is_deleted = False
+            self.session.commit()
+            flash(f"Đã khôi phục {len(items)} bản ghi.", "success")
+        except Exception as ex:
+            self.session.rollback()
+            flash(f"Không thể khôi phục: {ex}", "error")
+
+class DichVuView(SoftDeleteMixin, AdminView):
     permission = "danh_muc"
-    column_list = ["id", "name", "gia", "thoi_luong", "category"]
+    column_list = ["id", "name", "gia", "thoi_luong", "category", "is_deleted"]
     column_searchable_list = ["name"]
     can_export = True
     edit_modal = True
     column_editable_list = ["name"]
-    column_filters = ["name", "gia", "thoi_luong"]
+    column_filters = ["name", "gia", "thoi_luong", "is_deleted"]
     form_excluded_columns = ["version", "phieu_lich_hen", "phieu_dich_vu", "chi_tiet_hoa_don"]
     form_overrides = {
         "gia": FloatField,
@@ -128,10 +164,11 @@ class TaiKhoanView(AdminView):
             user.nhan_vien = NhanVien(name=user.name)
 
 
-class KhachHangView(AdminView):
+class KhachHangView(SoftDeleteMixin, AdminView):
     permission = "khach.quan_tri"
-    column_list = ["id", "name", "phone", "email", "tai_khoan_id"]
+    column_list = ["id", "name", "phone", "email", "tai_khoan_id", "is_deleted"]
     column_searchable_list = ["name", "phone", "email"]
+    column_filters = ["is_deleted"]
     form_excluded_columns = ["phieu_lich_hen", "hoa_don"]
 
 

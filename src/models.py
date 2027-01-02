@@ -71,8 +71,9 @@ class KhachHang(db.Model):
     phone = Column(String(20), nullable=False, unique=True)
     email = Column(String(120), nullable=True)
     address = Column(String(255), nullable=True)
+    is_deleted = Column(Boolean, nullable=False, default=False, server_default="0")
 
-    phieu_lich_hen = relationship("PhieuLichHen", back_populates="khach_hang")
+    phieu_lich_hen = relationship("PhieuLichHen", back_populates="khach_hang", cascade="all, delete-orphan")
     hoa_don = relationship("HoaDon", back_populates="khach_hang")
     tai_khoan = relationship("TaiKhoan", back_populates="khach_hang")
 
@@ -120,6 +121,7 @@ class DichVu(db.Model):
     description = Column(String(255), nullable=True)
     category_id = Column(Integer, ForeignKey("category.id"), nullable=False)
     version = Column(Integer, nullable=False, default=1)
+    is_deleted = Column(Boolean, nullable=False, default=False, server_default="0")
 
     __table_args__ = (
         CheckConstraint("thoi_luong >= 15 AND thoi_luong <= 120", name="ck_dich_vu_thoi_luong"),
